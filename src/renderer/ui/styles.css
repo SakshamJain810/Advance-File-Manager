@@ -1,0 +1,152 @@
+:root {
+  color-scheme: dark;
+  font-family: 'Segoe UI', system-ui, sans-serif;
+}
+
+body {
+  margin: 0;
+  background: #1e1f24;
+  color: #e6e6ea;
+}
+
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #26272e;
+  border-bottom: 1px solid #33343c;
+}
+
+.toolbar button {
+  background: #33343c;
+  border: 1px solid #45464f;
+  color: #e6e6ea;
+  border-radius: 4px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.current-dir {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #a8a8b0;
+}
+
+.error-banner {
+  background: #5c2424;
+  color: #ffd7d7;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+.entry-list {
+  flex: 1;
+  overflow-y: auto;
+  outline: none;
+  padding: 4px 0;
+}
+
+.entry-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 16px;
+  cursor: default;
+  user-select: none;
+}
+
+.entry-row:hover {
+  background: #2a2b33;
+}
+
+.entry-row.selected {
+  background: #3a4457;
+}
+
+.entry-row.cut {
+  opacity: 0.45;
+}
+
+.entry-icon {
+  width: 18px;
+  text-align: center;
+}
+
+.entry-meta {
+  margin-left: auto;
+  font-size: 12px;
+  color: #8b8b95;
+}
+
+.rename-input {
+  background: #1e1f24;
+  border: 1px solid #5a7ec7;
+  color: #e6e6ea;
+  font: inherit;
+  padding: 1px 4px;
+}
+
+.context-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 180px;
+  background: #2b2c33;
+  border: 1px solid #45464f;
+  border-radius: 6px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+  padding: 4px;
+}
+
+.context-menu-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 6px 12px;
+  border-radius: 4px;
+  font-size: 13px;
+  cursor: default;
+}
+
+.context-menu-item:not(.disabled):hover {
+  background: #3a4457;
+}
+
+.context-menu-item.disabled {
+  color: #6b6b74;
+}
+
+.context-menu-item.danger:not(.disabled) {
+  color: #ff9b9b;
+}
+
+.context-menu-separator {
+  height: 1px;
+  background: #45464f;
+  margin: 4px 6px;
+}
+
+.context-menu-shortcut {
+  color: #8b8b95;
+  font-size: 11px;
+}
+
+.status-bar {
+  padding: 4px 12px;
+  font-size: 12px;
+  color: #8b8b95;
+  border-top: 1px solid #33343c;
+}
+
+.empty-hint {
+  padding: 24px;
+  color: #6b6b74;
+}

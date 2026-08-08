@@ -1,0 +1,13 @@
+import type { FileEntry } from './types';
+
+export interface AfmEvents {
+  ClipboardUpdated: { operation: 'copy' | 'cut' | null; paths: string[] };
+  FileRenamed: { oldPath: string; newPath: string };
+  FilesCopied: { paths: string[]; destinationDir: string };
+  FilesMoved: { paths: string[]; destinationDir: string };
+  FilesDeleted: { paths: string[] };
+  FilesDuplicated: { paths: string[]; created: string[] };
+  FilesPasted: { paths: string[]; destinationDir: string };
+  DirectoryLoaded: { path: string; entries: FileEntry[] };
+  OperationFailed: { operation: string; error: string };
+}
