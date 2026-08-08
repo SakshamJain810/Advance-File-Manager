@@ -10,4 +10,11 @@ export interface AfmEvents {
   FilesPasted: { paths: string[]; destinationDir: string };
   DirectoryLoaded: { path: string; entries: FileEntry[] };
   OperationFailed: { operation: string; error: string };
+  SelectionChanged: { paths: string[] };
+  FolderOpened: { path: string };
+  PreviewChanged: { path: string | null };
+  SearchRequested: { rootDir: string };
+  FavoritesChanged: { favorites: string[] };
+  SettingsChanged: Record<string, never>;
+  DirectoryChangedExternally: { path: string };
 }

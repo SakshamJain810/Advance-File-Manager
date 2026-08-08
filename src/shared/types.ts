@@ -37,4 +37,95 @@ export interface FilesystemBridge {
   moveEntries(sources: string[], destinationDir: string): Promise<OperationResult<PasteResult>>;
   deleteEntries(paths: string[]): Promise<OperationResult>;
   duplicateEntries(paths: string[]): Promise<OperationResult<DuplicateResult>>;
+  listDrives(): Promise<OperationResult<string[]>>;
+  startFileDrag(paths: string[]): void;
+
+  readPreview(path: string): Promise<OperationResult<PreviewData>>;
+  search(options: SearchOptions): Promise<OperationResult<SearchResult>>;
+  analyzeDirectory(path: string): Promise<OperationResult<AnalyticsResult>>;
+  findCleanupCandidates(path: string): Promise<OperationResult<CleanupResult>>;
+
+  loadFavorites(): Promise<OperationResult<string[]>>;
+  saveFavorites(favorites: string[]): Promise<OperationResult>;
+  loadSettings(): Promise<OperationResult<AppSettings>>;
+  saveSettings(settings: AppSettings): Promise<OperationResult>;
+
+  watchDirectory(path: string): Promise<OperationResult>;
+  unwatchDirectory(path: string): Promise<OperationResult>;
+  onDirectoryChanged(cb: (payload: { path: string }) => void): () => void;
+}
+
+export interface PreviewData {
+  path: string;
+  name: string;
+  kind: EntryKind;
+  size: number;
+  modified: number;
+  /** 'text' | 'image' | 'none' */
+  previewKind: 'text' | 'image' | 'none';
+  /** UTF-8 text content for text previews. */
+  text?: string;
+  /** data URL for image previews. */
+  dataUrl?: string;
+  /** true when content was truncated. */
+  truncated?: boolean;
+  /** short reason when previewKind is 'none'. */
+  unsupportedReason?: string;
+}
+
+export interface SearchOptions {
+  /** root directory to search; empty string = home directory. */
+  rootDir: string;
+  query: string;
+  /** filter by extension without dot (eg "txt"); empty = any. */
+  ext?: string;
+  /** limit results. */
+  limit?: number;
+  /** include files. default true. */
+  includeFiles?: boolean;
+  /** include directories. default false. */
+  includeDirs?: boolean;
+  /** max recursion depth. default 6. */
+  maxDepth?: number;
+}
+
+export interface SearchResult {
+  query: string;
+  rootDir: string;
+  matches: FileEntry[];
+  totalFound: number;
+  truncated: boolean;
+}
+
+export interface AnalyticsResult {
+  rootDir: string;
+  totalFiles: number;
+  totalDirs: number;
+  totalSize: number;
+  byExtension: { ext: string; count: number; size: number }[];
+  largestFiles: FileEntry[];
+  recentFiles: FileEntry[];
+  truncated: boolean;
+}
+
+export interface CleanupCandidate {
+  path: string;
+  name: string;
+  size: number;
+  modified: number;
+  category: 'large' | 'temp' | 'old' | 'empty-dir';
+  reason: string;
+}
+
+export interface CleanupResult {
+  rootDir: string;
+  candidates: CleanupCandidate[];
+  truncated: boolean;
+}
+
+export interface AppSettings {
+  showPreviewPanel: boolean;
+  startupLocation: 'home' | 'last';
+  lastDirectory: string | null;
+  confirmDelete: boolean;
 }

@@ -5,5 +5,18 @@ export const IPC = {
   copyEntries: 'filesystem:copyEntries',
   moveEntries: 'filesystem:moveEntries',
   deleteEntries: 'filesystem:deleteEntries',
-  duplicateEntries: 'filesystem:duplicateEntries'
+  duplicateEntries: 'filesystem:duplicateEntries',
+  listDrives: 'filesystem:listDrives',
+  startFileDrag: 'filesystem:startFileDrag',
+  readPreview: 'filesystem:readPreview',
+  search: 'filesystem:search',
+  analyzeDirectory: 'filesystem:analyzeDirectory',
+  findCleanupCandidates: 'filesystem:findCleanupCandidates',
+  loadFavorites: 'app:loadFavorites',
+  saveFavorites: 'app:saveFavorites',
+  loadSettings: 'app:loadSettings',
+  saveSettings: 'app:saveSettings',
+  watchDirectory: 'app:watchDirectory',
+  unwatchDirectory: 'app:unwatchDirectory',
+  directoryChanged: 'app:directoryChanged'
 } as const;

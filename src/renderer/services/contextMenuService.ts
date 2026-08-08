@@ -6,7 +6,8 @@ export interface ContextMenuItem {
     | 'paste'
     | 'delete'
     | 'duplicate'
-    | 'open';
+    | 'open'
+    | 'openInNewTab';
   label: string;
   shortcut?: string;
   enabled: boolean;
@@ -25,6 +26,11 @@ export function buildContextMenu(req: ContextMenuRequest): ContextMenuItem[] {
     {
       id: 'open',
       label: 'Open',
+      enabled: req.hasSelection && req.targetIsDirectory
+    },
+    {
+      id: 'openInNewTab',
+      label: 'Open in New Tab',
       enabled: req.hasSelection && req.targetIsDirectory
     },
     {
