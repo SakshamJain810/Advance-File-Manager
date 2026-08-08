@@ -38,7 +38,7 @@ function createWindow(): void {
   if (devServer) {
     void win.loadURL(devServer);
   } else {
-    void win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+    void win.loadFile(path.join(__dirname, '..', '..', 'renderer', 'index.html'));
   }
 }
 

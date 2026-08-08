@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "start": "electron .",
+    "start": "node scripts/start-electron.cjs",
     "eslint": "eslint ."
   },
   "devDependencies": {
