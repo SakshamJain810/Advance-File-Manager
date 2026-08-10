@@ -2,12 +2,21 @@ import { useEffect } from 'react';
 import { explorerController } from '../controllers/explorerController';
 import { drivesController } from '../controllers/drivesController';
 import { agentController } from '../controllers/agentController';
-import { useExplorerStore } from '../store/explorerStore';
-import { useDrivesStore } from '../store/drivesStore';
-import { useNavigationStore, type RouteId } from '../store/navigationStore';
-import { formatBytes } from '../../shared/agentTypes';
+import { useViewStore } from '../store/viewStore';
+import { useNavigationStore } from '../store/navigationStore';
+import { useToastStore } from '../store/toastStore';
+import { useSearchResultsStore } from '../store/searchResultsStore';
+import { eventBus } from '../core/eventBus';
+import { filesystemService } from '../services/filesystemService';
+import { TopBar } from './components/TopBar';
+import { Sidebar } from './components/Sidebar';
+import { AgentPanel } from './components/AgentPanel';
+import { BottomHud } from './components/BottomHud';
+import { ThisPcView } from './components/ThisPcView';
+import { ToastViewport } from './components/ToastViewport';
+import { ConfirmationModal } from './components/ConfirmationModal';
+import { AgentResultsView } from './components/AgentResultsView';
 import { ExplorerView } from './ExplorerView';
-import { PreviewPanel } from './PreviewPanel';
 import { SearchView } from './SearchView';
 import { FavoritesView } from './FavoritesView';
 import { AnalyticsView } from './AnalyticsView';
@@ -15,99 +24,65 @@ import { CleanupView } from './CleanupView';
 import { SettingsView } from './SettingsView';
 import { DashboardView } from './DashboardView';
 
-const NAV_ITEMS: { id: RouteId; label: string }[] = [
-  { id: 'dashboard', label: 'Dashboard' },
-  { id: 'explorer', label: 'Explorer' },
-  { id: 'favorites', label: 'Favorites' },
-  { id: 'search', label: 'AI Search' },
-  { id: 'analytics', label: 'Analytics' },
-  { id: 'cleanup', label: 'Cleanup' },
-  { id: 'settings', label: 'Settings' }
-];
-
 export function App(): React.JSX.Element {
   const route = useNavigationStore((s) => s.route);
-  const setRoute = useNavigationStore((s) => s.setRoute);
-  const activeTab = useExplorerStore((s) => s.tabs.find((t) => t.id === s.activeTabId));
-  const clipboardPaths = useExplorerStore((s) => s.clipboardPaths);
-  const drives = useDrivesStore((s) => s.drives);
-  const drivesLoading = useDrivesStore((s) => s.loading);
+  const sidebarCollapsed = useViewStore((s) => s.sidebarCollapsed);
+  const pushToast = useToastStore((s) => s.push);
+  const resultsShowing = useSearchResultsStore((s) => s.isShowing && s.collection !== null);
 
   useEffect(() => {
     void explorerController.initialize();
     void drivesController.initialize();
     agentController.initialize();
-  }, []);
+    void filesystemService.getHomeDirectory().then((res) => {
+      if (res.ok && res.data) useViewStore.getState().setHomeDir(res.data);
+    });
 
-  function openDrive(path: string): void {
-    setRoute('explorer');
-    void explorerController.openDirectory(path);
-  }
+    // Surface filesystem errors as toasts (never silently swallowed).
+    const offOpFailed = eventBus.on('OperationFailed', ({ operation, error }) => {
+      pushToast('error', `${operation} failed`, error);
+    });
+    const offDeleted = eventBus.on('FilesDeleted', ({ paths }) => {
+      pushToast('success', `Deleted ${paths.length} item${paths.length === 1 ? '' : 's'}`, undefined, 2600);
+    });
+    const offMoved = eventBus.on('FilesMoved', ({ paths, destinationDir }) => {
+      pushToast('success', `Moved ${paths.length} item${paths.length === 1 ? '' : 's'}`, destinationDir, 2600);
+    });
+    const offCopied = eventBus.on('FilesCopied', ({ paths, destinationDir }) => {
+      pushToast('success', `Copied ${paths.length} item${paths.length === 1 ? '' : 's'}`, destinationDir, 2600);
+    });
+    const offRenamed = eventBus.on('FileRenamed', ({ oldPath, newPath }) => {
+      pushToast('info', 'Renamed', `${oldPath} → ${newPath}`, 2600);
+    });
+    return () => {
+      offOpFailed();
+      offDeleted();
+      offMoved();
+      offCopied();
+      offRenamed();
+    };
+  }, [pushToast]);
 
   return (
     <div className="app-shell">
-      <nav className="sidebar">
-        <div className="sidebar-title">AFM-X</div>
-        {NAV_ITEMS.map((item) => (
-          <button
-            key={item.id}
-            className={`sidebar-item${route === item.id ? ' active' : ''}`}
-            onClick={() => setRoute(item.id)}
-          >
-            {item.label}
-          </button>
-        ))}
-        <div className="sidebar-section">Drives</div>
-        {drivesLoading && <div className="sidebar-hint">Scanning…</div>}
-        {!drivesLoading &&
-          drives.map((d) => (
-            <button
-              key={d.letter}
-              className={`sidebar-item drive-item${d.available ? '' : ' unavailable'}`}
-              title={`${d.label}${d.available && d.free !== undefined ? ` · ${formatBytes(d.free)} free` : ''}`}
-              onClick={() => d.available && openDrive(d.path)}
-              disabled={!d.available}
-            >
-              <span className="drive-label">{d.label}</span>
-              {d.available && d.free !== undefined && (
-                <span className="drive-free">{formatBytes(d.free)} free</span>
-              )}
-              {!d.available && <span className="drive-free">unavailable</span>}
-            </button>
-          ))}
-      </nav>
-
-      <div className="main-area">
-        {route === 'explorer' && (
-          <div className="explorer-with-preview">
-            <ExplorerView />
-            <PreviewPanel />
-          </div>
-        )}
-        {route === 'dashboard' && <DashboardView />}
-        {route === 'favorites' && <FavoritesView />}
-        {route === 'search' && <SearchView />}
-        {route === 'analytics' && <AnalyticsView />}
-        {route === 'cleanup' && <CleanupView />}
-        {route === 'settings' && <SettingsView />}
-
-        <div className="status-bar">
-          {activeTab ? (
-            <>
-              <span className="status-dir" title={activeTab.currentDir}>
-                {activeTab.currentDir}
-              </span>
-              {activeTab.selectedPaths.length > 0 && (
-                <span> · {activeTab.selectedPaths.length} selected</span>
-              )}
-              {clipboardPaths.length > 0 && <span> · {clipboardPaths.length} in clipboard</span>}
-              {activeTab.loading && <span> · Loading…</span>}
-            </>
-          ) : (
-            <span>AFM-X</span>
-          )}
+      <TopBar />
+      <div className="app-body">
+        <Sidebar collapsed={sidebarCollapsed} />
+        <div className="main-area">
+          {route === 'explorer' && (resultsShowing ? <AgentResultsView /> : <ExplorerView />)}
+          {route === 'thispc' && <ThisPcView />}
+          {route === 'dashboard' && <DashboardView />}
+          {route === 'favorites' && <FavoritesView />}
+          {route === 'search' && <SearchView />}
+          {route === 'analytics' && <AnalyticsView />}
+          {route === 'cleanup' && <CleanupView />}
+          {route === 'settings' && <SettingsView />}
         </div>
+        <AgentPanel />
       </div>
+      <BottomHud />
+      <ConfirmationModal />
+      <ToastViewport />
     </div>
   );
 }

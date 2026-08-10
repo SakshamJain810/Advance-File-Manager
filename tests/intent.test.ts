@@ -99,6 +99,42 @@ describe('parseIntent — structured criteria', () => {
     expect(r.kind).toBe('find_large_files');
     expect(r.criteria?.minSize).toBe(500 * MB);
   });
+
+  it('Find all ZIP files — bare extension word', () => {
+    const r = parseIntent('Find all ZIP files', { currentDir: 'C:\\work' });
+    expect(r.kind).toBe('search');
+    expect(r.criteria?.ext).toBe('zip');
+    expect(r.criteria?.rootDir).toBe('C:\\work');
+  });
+
+  it('Find all MP4 files — bare extension word', () => {
+    const r = parseIntent('Find all MP4 files');
+    expect(r.criteria?.ext).toBe('mp4');
+  });
+
+  it('Find all Excel files — category alias', () => {
+    const r = parseIntent('Find all Excel files');
+    expect(r.criteria?.ext).toBe('xlsx');
+  });
+
+  it('Find all PNG images — explicit extension beats category', () => {
+    const r = parseIntent('Find all PNG images');
+    expect(r.criteria?.ext).toBe('png');
+  });
+
+  it('Find videos larger than 500 MB — combined type + size', () => {
+    const r = parseIntent('Find videos larger than 500 MB');
+    expect(r.kind).toBe('find_large_files');
+    expect(r.criteria?.minSize).toBe(500 * MB);
+    expect(r.criteria?.ext).toBe('mp4');
+  });
+
+  it('Find ZIP files on D: — extension plus drive scope', () => {
+    const r = parseIntent('Find ZIP files on D:');
+    expect(r.kind).toBe('search');
+    expect(r.criteria?.ext).toBe('zip');
+    expect(r.criteria?.rootDir).toBe('D:\\');
+  });
 });
 
 describe('parseIntent — safety behaviour', () => {

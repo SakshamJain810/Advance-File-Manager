@@ -393,6 +393,43 @@ export interface FolderVisualization {
 }
 
 // ---------------------------------------------------------------------------
+// Agent Search Results workspace
+// ---------------------------------------------------------------------------
+
+/**
+ * How a completed agent search should be presented. `files`/`folders`/
+ * `mixed` render as a virtual entry list; `duplicates` render grouped by
+ * duplicate set; `analytical` renders metric rows.
+ */
+export type AgentResultType = 'files' | 'folders' | 'mixed' | 'duplicates' | 'analytical';
+
+/**
+ * Session-oriented virtual collection of references to REAL filesystem items
+ * returned by an agent search/analysis. Never copies or moves the originals.
+ */
+export interface AgentResultCollection {
+  id: string;
+  /** Human title derived from the executed plan (eg "Search for .zip files"). */
+  title: string;
+  /** Original natural-language request. */
+  query: string;
+  /** Search scope actually used (root directory). */
+  scope: string;
+  resultType: AgentResultType;
+  /** Flat list of real path references (files and/or folders). */
+  entries: FileEntry[];
+  /** Present when resultType === 'duplicates'. */
+  duplicateGroups?: DuplicateGroup[];
+  /** Present when resultType === 'analytical' (label/value metric rows). */
+  analytical?: { label: string; value: string }[];
+  count: number;
+  totalSize: number;
+  /** Real total execution time of the producing tool steps. */
+  durationMs: number;
+  createdAt: number;
+}
+
+// ---------------------------------------------------------------------------
 // Re-exported helpers for renderer convenience
 // ---------------------------------------------------------------------------
 

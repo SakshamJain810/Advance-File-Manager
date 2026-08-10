@@ -9,6 +9,7 @@ export const IPC = {
   listDrives: 'filesystem:listDrives',
   getDrives: 'filesystem:getDrives',
   startFileDrag: 'filesystem:startFileDrag',
+  openPath: 'filesystem:openPath',
   readPreview: 'filesystem:readPreview',
   search: 'filesystem:search',
   analyzeDirectory: 'filesystem:analyzeDirectory',
@@ -30,5 +31,6 @@ export const IPC = {
   agentVisionStatus: 'agent:visionStatus',
   agentVisionAnalyze: 'agent:visionAnalyze',
   agentStorageVisualization: 'agent:storageVisualization',
-  agentFolderVisualization: 'agent:folderVisualization'
+  agentFolderVisualization: 'agent:folderVisualization',
+  agentDuplicateScan: 'agent:duplicateScan'
 } as const;

@@ -1,20 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { explorerController } from '../controllers/explorerController';
 import { useExplorerStore, type ExplorerTab } from '../store/explorerStore';
+import { useViewStore, type SortKey, type SortDir } from '../store/viewStore';
 import { buildContextMenu, type ContextMenuItem } from '../services/contextMenuService';
 import { filesystemService } from '../services/filesystemService';
-import { favoritesController } from '../controllers/favoritesController';
+import { intelligenceController } from '../controllers/intelligenceController';
 import type { FileEntry } from '../../shared/types';
-
-function formatSize(size: number): string {
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function formatDate(ms: number): string {
-  return new Date(ms).toLocaleString();
-}
+import { FileCard } from './components/FileCard';
+import { FileListItem } from './components/FileListItem';
+import { ExplorerToolbar } from './components/ExplorerToolbar';
+import { EmptyState } from './components/EmptyState';
+import { SelectionSummary } from './components/SelectionSummary';
+import { FolderIcon, FileGenericIcon, SearchIcon } from './components/icons';
 
 function splitPath(dir: string): string[] {
   const trimmed = dir.replace(/[\\/]+$/, '');
@@ -22,185 +19,30 @@ function splitPath(dir: string): string[] {
   return trimmed.split(/[\\/]+/).filter((s) => s.length > 0);
 }
 
-function joinPath(segments: string[], count: number, original: string): string {
-  const slice = segments.slice(0, count);
-  // Detect drive-letter root
-  if (slice.length === 1 && /^[A-Za-z]:$/.test(slice[0])) return slice[0] + '\\';
-  let out = slice.join('\\');
-  // Preserve original separator style
-  if (original.includes('/') && !original.includes('\\')) out = slice.join('/');
-  return out;
+function typeLabel(entry: FileEntry): string {
+  if (entry.kind === 'directory') return 'Folder';
+  const dot = entry.name.lastIndexOf('.');
+  return dot > 0 ? entry.name.slice(dot + 1).toUpperCase() : 'File';
 }
 
-function EntryRow({
-  entry,
-  selected,
-  isCut,
-  renaming,
-  onSelect,
-  onOpen,
-  onOpenInNewTab,
-  onContextMenu,
-  isDropTarget,
-  isDraggingSource,
-  onDragStart
-}: {
-  entry: FileEntry;
-  selected: boolean;
-  isCut: boolean;
-  renaming: boolean;
-  onSelect: (e: React.MouseEvent) => void;
-  onOpen: () => void;
-  onOpenInNewTab: () => void;
-  onContextMenu: (e: React.MouseEvent) => void;
-  isDropTarget: boolean;
-  isDraggingSource: boolean;
-  onDragStart: (paths: string[]) => void;
-}): React.JSX.Element {
-  const inputRef = useRef<HTMLInputElement>(null);
-  const tab = useExplorerStore((s) => s.tabs.find((t) => t.id === s.activeTabId));
-
-  useEffect(() => {
-    if (renaming && inputRef.current) {
-      inputRef.current.focus();
-      const dot = entry.kind === 'file' ? entry.name.lastIndexOf('.') : -1;
-      inputRef.current.setSelectionRange(0, dot > 0 ? dot : entry.name.length);
-    }
-  }, [renaming, entry]);
-
-  const commit = () => {
-    const value = inputRef.current?.value ?? entry.name;
-    if (value === entry.name) {
-      explorerController.cancelRename();
-      return;
-    }
-    void explorerController.commitRename(entry.path, value);
-  };
-
-  const className = [
-    'entry-row',
-    selected ? 'selected' : '',
-    isCut ? 'cut' : '',
-    isDropTarget ? 'drop-target' : '',
-    isDraggingSource ? 'drag-source' : ''
-  ]
-    .filter(Boolean)
-    .join(' ');
-
-  const handleDragStart = (e: React.DragEvent) => {
-    if (!tab) return;
-    let paths = tab.selectedPaths;
-    if (!paths.includes(entry.path)) {
-      paths = [entry.path];
-      explorerController.selectSingle(entry.path);
-    }
-    explorerController.beginInternalDrag(paths, e.dataTransfer);
-    onDragStart(paths);
-    e.stopPropagation();
-  };
-
-  const handleDragOver = (e: React.DragEvent) => {
-    if (entry.kind !== 'directory') return;
-    if (e.dataTransfer.types.includes(explorerControllerMime)) {
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'move';
-    }
-  };
-
-  const handleDrop = (e: React.DragEvent) => {
-    if (entry.kind !== 'directory') return;
-    e.preventDefault();
-    e.stopPropagation();
-    const paths = explorerController.decodeDragPayload(e.dataTransfer);
-    if (!paths) return;
-    void explorerController.dropMove(paths, entry.path);
-  };
-
-  return (
-    <div
-      className={className}
-      draggable={!renaming}
-      onDragStart={handleDragStart}
-      onDragOver={entry.kind === 'directory' ? handleDragOver : undefined}
-      onDrop={entry.kind === 'directory' ? handleDrop : undefined}
-      onClick={onSelect}
-      onDoubleClick={() => {
-        if (entry.kind === 'directory') onOpen();
-      }}
-      onContextMenu={onContextMenu}
-      onKeyDown={(e) => {
-        if (e.key === 'F2' && selected) {
-          e.preventDefault();
-          explorerController.beginRename(entry.path);
-        }
-      }}
-      data-path={entry.path}
-      tabIndex={-1}
-      title={entry.path}
-    >
-      <span className="entry-icon">{entry.kind === 'directory' ? '📁' : '📄'}</span>
-      {renaming ? (
-        <input
-          ref={inputRef}
-          className="rename-input"
-          defaultValue={entry.name}
-          onBlur={commit}
-          onKeyDown={(e) => {
-            e.stopPropagation();
-            if (e.key === 'Enter') commit();
-            else if (e.key === 'Escape') explorerController.cancelRename();
-          }}
-        />
-      ) : (
-        <span className="entry-name">{entry.name}</span>
-      )}
-      <span className="entry-meta-right">
-        {entry.kind === 'file' && <span className="entry-size">{formatSize(entry.size)}</span>}
-        <span className="entry-date">{formatDate(entry.modified)}</span>
-      </span>
-      {entry.kind === 'directory' && (
-        <button
-          className="mini-btn"
-          title="Open in new tab"
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpenInNewTab();
-          }}
-        >
-          ⧉
-        </button>
-      )}
-    </div>
-  );
-}
-
-const explorerControllerMime = 'application/x-afm-paths';
-
-function Breadcrumbs({ dir }: { dir: string }): React.JSX.Element {
-  const segments = splitPath(dir);
-  if (segments.length === 0) return <div className="breadcrumbs" />;
-  return (
-    <div className="breadcrumbs" role="navigation" aria-label="Breadcrumb">
-      {segments.map((seg, i) => {
-        const p = joinPath(segments, i + 1, dir);
-        const isLast = i === segments.length - 1;
-        return (
-          <span key={p}>
-            <button
-              className={`breadcrumb-btn${isLast ? ' current' : ''}`}
-              onClick={() => {
-                if (!isLast) void explorerController.openDirectory(p);
-              }}
-              disabled={isLast}
-            >
-              {seg}
-            </button>
-            {!isLast && <span className="breadcrumb-sep">›</span>}
-          </span>
-        );
-      })}
-    </div>
-  );
+function compareEntries(a: FileEntry, b: FileEntry, key: SortKey, dir: SortDir): number {
+  if (a.kind !== b.kind) return a.kind === 'directory' ? -1 : 1;
+  let cmp = 0;
+  switch (key) {
+    case 'name':
+      cmp = a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+      break;
+    case 'kind':
+      cmp = typeLabel(a).localeCompare(typeLabel(b), undefined, { sensitivity: 'base' });
+      break;
+    case 'size':
+      cmp = a.size - b.size;
+      break;
+    case 'modified':
+      cmp = a.modified - b.modified;
+      break;
+  }
+  return dir === 'asc' ? cmp : -cmp;
 }
 
 function TabBar(): React.JSX.Element {
@@ -232,7 +74,6 @@ function Tab({ tab, active }: { tab: ExplorerTab; active: boolean }): React.JSX.
       aria-selected={active}
       onClick={() => explorerController.activateTab(tab.id)}
       onMouseDown={(e) => {
-        // middle-click closes
         if (e.button === 1) {
           e.preventDefault();
           explorerController.closeTab(tab.id);
@@ -259,14 +100,16 @@ export function ExplorerView(): React.JSX.Element {
   const tab = useExplorerStore((s) => s.tabs.find((t) => t.id === s.activeTabId));
   const clipboardOperation = useExplorerStore((s) => s.clipboardOperation);
   const clipboardPaths = useExplorerStore((s) => s.clipboardPaths);
+  const viewMode = useViewStore((s) => s.viewMode);
+  const sortKey = useViewStore((s) => s.sortKey);
+  const sortDir = useViewStore((s) => s.sortDir);
+  const filter = useViewStore((s) => s.filter);
 
   const [menu, setMenu] = useState<{ x: number; y: number; target: FileEntry | null } | null>(null);
   const [dropTargetPath, setDropTargetPath] = useState<string | null>(null);
   const [dragSourcePaths, setDragSourcePaths] = useState<string[] | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const anchorRef = useRef<string | null>(null);
-  // Paths of the drag currently in flight + flag so the OS drag handoff happens
-  // exactly once per drag.
   const dragPathsRef = useRef<string[]>([]);
   const osDragEscalatedRef = useRef(false);
 
@@ -287,7 +130,7 @@ export function ExplorerView(): React.JSX.Element {
     };
   }, [menu, closeMenu]);
 
-  // Directory watcher: refresh active tab when its directory changes externally.
+  // Directory watcher + suggestion scan on directory change.
   useEffect(() => {
     if (!tab) return;
     const dir = tab.currentDir;
@@ -297,16 +140,14 @@ export function ExplorerView(): React.JSX.Element {
         void explorerController.refresh();
       }
     });
+    intelligenceController.scheduleScan(dir);
     return () => {
       off();
       void filesystemService.unwatchDirectory(dir);
     };
   }, [tab?.currentDir, tab?.id]);
 
-  // Track drags through the list so rows can highlight themselves, and hand
-  // the drag over to the OS when the pointer leaves the window. The internal
-  // HTML5 drag (custom payload) keeps working while the pointer is inside;
-  // once it exits, Electron's startDrag takes over with the real file paths.
+  // Track drags and hand over to the OS on window exit.
   useEffect(() => {
     const onDragEnd = () => {
       setDragSourcePaths(null);
@@ -317,8 +158,6 @@ export function ExplorerView(): React.JSX.Element {
     const onWindowDragLeave = (e: DragEvent) => {
       if (osDragEscalatedRef.current) return;
       if (dragPathsRef.current.length === 0) return;
-      // Leaving the window: no related target and the pointer is at/outside
-      // the window edge.
       const outside =
         e.relatedTarget === null &&
         (e.clientX <= 0 || e.clientY <= 0 || e.clientX >= window.innerWidth || e.clientY >= window.innerHeight);
@@ -336,6 +175,14 @@ export function ExplorerView(): React.JSX.Element {
       window.removeEventListener('dragleave', onWindowDragLeave);
     };
   }, []);
+
+  const visibleEntries = useMemo(() => {
+    if (!tab) return [];
+    const f = filter.trim().toLowerCase();
+    let arr = f ? tab.entries.filter((e) => e.name.toLowerCase().includes(f)) : [...tab.entries];
+    arr.sort((a, b) => compareEntries(a, b, sortKey, sortDir));
+    return arr;
+  }, [tab, filter, sortKey, sortDir]);
 
   if (!tab) {
     return <div className="entry-list empty">No tab open.</div>;
@@ -470,57 +317,33 @@ export function ExplorerView(): React.JSX.Element {
     }
   };
 
-  const canGoBack = tab.back.length > 0;
-  const canGoForward = tab.forward.length > 0;
+  const itemProps = (entry: FileEntry) => ({
+    entry,
+    selected: selectedPaths.includes(entry.path),
+    isCut: cutSet.has(entry.path),
+    renaming: renamingPath === entry.path,
+    isDropTarget: dropTargetPath === entry.path && entry.kind === 'directory',
+    isDraggingSource: dragSourcePaths?.includes(entry.path) ?? false,
+    onSelect: handleRowClick(entry),
+    onOpen: () => void explorerController.openDirectory(entry.path),
+    onOpenInNewTab: () => void explorerController.openInNewTab(entry.path),
+    onContextMenu: handleContextMenu(entry),
+    onDragStart: (paths: string[]) => {
+      dragPathsRef.current = paths;
+      setDragSourcePaths(paths);
+    }
+  });
+
+  const showEmpty = !tab.loading && !tab.error && entries.length === 0 && !filter;
+  const showFilterEmpty = !tab.loading && !tab.error && entries.length > 0 && visibleEntries.length === 0;
 
   return (
     <div className="explorer-root">
       <TabBar />
-      <div className="nav-bar">
-        <button
-          className="nav-btn"
-          disabled={!canGoBack}
-          onClick={() => void explorerController.goBack()}
-          title="Back"
-        >
-          ←
-        </button>
-        <button
-          className="nav-btn"
-          disabled={!canGoForward}
-          onClick={() => void explorerController.goForward()}
-          title="Forward"
-        >
-          →
-        </button>
-        <button
-          className="nav-btn"
-          onClick={() => void explorerController.goUp()}
-          title="Up"
-        >
-          ↑
-        </button>
-        <button
-          className="nav-btn"
-          onClick={() => void explorerController.refresh()}
-          disabled={tab.loading}
-          title="Refresh (F5)"
-        >
-          ↻
-        </button>
-        <Breadcrumbs dir={currentDir} />
-        <button
-          className="nav-btn fav"
-          title="Add current folder to favorites"
-          onClick={() => void favoritesController.addCurrentDir()}
-        >
-          ☆
-        </button>
-      </div>
-
+      <ExplorerToolbar />
       <div
         ref={listRef}
-        className="entry-list"
+        className={`entry-list ${viewMode === 'grid' ? 'grid-view' : 'list-view'}`}
         tabIndex={0}
         onKeyDown={onKeyDown}
         onContextMenu={handleContextMenu(null)}
@@ -528,9 +351,9 @@ export function ExplorerView(): React.JSX.Element {
           if (e.target === listRef.current) explorerController.clearSelection();
         }}
         onDragOver={(e) => {
-          if (e.dataTransfer.types.includes(explorerControllerMime)) {
+          if (e.dataTransfer.types.includes('application/x-afm-paths')) {
             e.preventDefault();
-            const tgt = (e.target as HTMLElement).closest('.entry-row');
+            const tgt = (e.target as HTMLElement).closest('[data-path]');
             setDropTargetPath(tgt ? tgt.getAttribute('data-path') : currentDir);
           }
         }}
@@ -540,7 +363,7 @@ export function ExplorerView(): React.JSX.Element {
         onDrop={(e) => {
           e.preventDefault();
           const paths = explorerController.decodeDragPayload(e.dataTransfer);
-          const tgt = (e.target as HTMLElement).closest('.entry-row');
+          const tgt = (e.target as HTMLElement).closest('[data-path]');
           const rowDir = tgt?.getAttribute('data-path');
           if (paths) {
             if (rowDir) {
@@ -558,30 +381,50 @@ export function ExplorerView(): React.JSX.Element {
           setDropTargetPath(null);
         }}
       >
-        {tab.loading && <div className="empty-hint">Loading…</div>}
-        {!tab.loading && entries.length === 0 && !tab.error && (
-          <div className="empty-hint">This folder is empty.</div>
-        )}
-        {tab.error && !tab.loading && <div className="empty-hint error">{tab.error}</div>}
-        {entries.map((entry) => (
-          <EntryRow
-            key={entry.path}
-            entry={entry}
-            selected={selectedPaths.includes(entry.path)}
-            isCut={cutSet.has(entry.path)}
-            renaming={renamingPath === entry.path}
-            onSelect={handleRowClick(entry)}
-            onOpen={() => void explorerController.openDirectory(entry.path)}
-            onOpenInNewTab={() => void explorerController.openInNewTab(entry.path)}
-            onContextMenu={handleContextMenu(entry)}
-            isDropTarget={dropTargetPath === entry.path && entry.kind === 'directory'}
-            isDraggingSource={dragSourcePaths?.includes(entry.path) ?? false}
-            onDragStart={(paths) => {
-              dragPathsRef.current = paths;
-              setDragSourcePaths(paths);
-            }}
+        {tab.loading && (
+          <EmptyState
+            icon={<FolderIcon size={26} />}
+            title="Loading…"
+            hint={currentDir}
+            tone="executing"
           />
-        ))}
+        )}
+        {showEmpty && (
+          <EmptyState
+            icon={<FolderIcon size={26} />}
+            title="This folder is empty"
+            hint="Drop files here, or use the toolbar to filter and navigate."
+          />
+        )}
+        {showFilterEmpty && (
+          <EmptyState
+            icon={<SearchIcon size={24} />}
+            title="No items match the filter"
+            hint={`Nothing named "${filter}" in this folder.`}
+            action={
+              <button className="btn secondary" onClick={() => useViewStore.getState().setFilter('')}>
+                Clear filter
+              </button>
+            }
+          />
+        )}
+        {tab.error && !tab.loading && (
+          <EmptyState
+            icon={<FileGenericIcon size={24} />}
+            title="Could not open this folder"
+            hint={tab.error}
+            tone="error"
+          />
+        )}
+        {viewMode === 'grid' ? (
+          <div className="file-grid">
+            {visibleEntries.map((entry) => (
+              <FileCard key={entry.path} {...itemProps(entry)} />
+            ))}
+          </div>
+        ) : (
+          visibleEntries.map((entry) => <FileListItem key={entry.path} {...itemProps(entry)} />)
+        )}
         {menu && (
           <div className="context-menu" style={{ left: menu.x, top: menu.y }}>
             {menuItems.map((item) => (
@@ -601,6 +444,13 @@ export function ExplorerView(): React.JSX.Element {
           </div>
         )}
       </div>
+      {!tab.loading && visibleEntries.length > 0 && (
+        <div className="explorer-count muted small" aria-live="polite">
+          {visibleEntries.length} of {entries.length} item{entries.length === 1 ? '' : 's'}
+        </div>
+      )}
+      <SelectionSummary selectedPaths={selectedPaths} entries={entries} />
     </div>
   );
 }
+

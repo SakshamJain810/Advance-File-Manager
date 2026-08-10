@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useSearchStore } from '../store/searchStore';
 import { searchController } from '../controllers/searchController';
 import { useExplorerStore } from '../store/explorerStore';
+import { FileEntryIcon } from './components/icons';
 
 export function SearchView(): React.JSX.Element {
   const query = useSearchStore((s) => s.query);
@@ -103,7 +104,7 @@ export function SearchView(): React.JSX.Element {
               className="result-row"
               onDoubleClick={() => void searchController.openResult(r.path)}
             >
-              <span className="entry-icon">{r.kind === 'directory' ? '📁' : '📄'}</span>
+              <span className="entry-icon"><FileEntryIcon entry={r} size={17} /></span>
               <span className="result-name" title={r.path}>{r.name}</span>
               <span className="result-path muted">{r.path}</span>
               <span className="result-actions">

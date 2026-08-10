@@ -366,12 +366,17 @@ function buildRegistry(deps: ToolDeps): ToolRegistry {
     def('find_large_files', 'Find the largest files in a directory tree.', 'read', 'read', [
       str('rootDir', 'Directory to scan'),
       num('minSize', 'Minimum size in bytes'),
+      str('ext', 'Optional extension filter, eg "mp4"', false),
       num('limit', 'Max results')
     ]),
     async (args) => {
       const minSize = (args.minSize as number) ?? 50 * 1024 * 1024;
-      const files = (await deps.largestFiles(args.rootDir as string, 200)).filter((f) => f.size >= minSize).slice(0, (args.limit as number) ?? 20);
-      return { tool: 'find_large_files', ok: true, data: { files, minSize }, durationMs: 0 };
+      const ext = (args.ext as string | undefined)?.toLowerCase();
+      const files = (await deps.largestFiles(args.rootDir as string, 200))
+        .filter((f) => f.size >= minSize)
+        .filter((f) => !ext || f.name.toLowerCase().endsWith(`.${ext}`))
+        .slice(0, (args.limit as number) ?? 20);
+      return { tool: 'find_large_files', ok: true, data: { files, minSize, ext: ext ?? null }, durationMs: 0 };
     }
   );
 

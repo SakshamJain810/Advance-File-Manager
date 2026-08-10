@@ -7,7 +7,8 @@ export interface ContextMenuItem {
     | 'delete'
     | 'duplicate'
     | 'open'
-    | 'openInNewTab';
+    | 'openInNewTab'
+    | 'openLocation';
   label: string;
   shortcut?: string;
   enabled: boolean;

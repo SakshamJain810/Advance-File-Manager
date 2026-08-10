@@ -4,6 +4,7 @@ import type {
   AgentResponse,
   AgentSessionState,
   DriveInfo,
+  DuplicateGroup,
   FolderVisualization,
   StorageVisualization,
   VisionInput,
@@ -52,6 +53,8 @@ export interface FilesystemBridge {
   listDrives(): Promise<OperationResult<string[]>>;
   getDrives(): Promise<OperationResult<DriveInfo[]>>;
   startFileDrag(paths: string[]): void;
+  /** Open a path with the OS default application ('' result = success). */
+  openPath(path: string): Promise<OperationResult>;
 
   // ---------- Agent foundation ----------
   agentRequest(request: AgentRequest): Promise<OperationResult<AgentResponse>>;
@@ -66,6 +69,7 @@ export interface FilesystemBridge {
   agentVisionAnalyze(input: VisionInput): Promise<OperationResult<VisionResult>>;
   agentStorageVisualization(): Promise<OperationResult<StorageVisualization>>;
   agentFolderVisualization(dir: string): Promise<OperationResult<FolderVisualization>>;
+  findDuplicateCandidates(dir: string): Promise<OperationResult<DuplicateGroup[]>>;
 
   readPreview(path: string): Promise<OperationResult<PreviewData>>;
   search(options: SearchOptions): Promise<OperationResult<SearchResult>>;

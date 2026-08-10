@@ -199,12 +199,15 @@ export class LocalHeuristicProvider implements LLMProvider {
       }
 
       case 'find_large_files': {
+        const c = intent.criteria;
         return [
           step({
-            label: 'Find large files',
-            description: 'Scan for the largest files in the folder.',
+            label: c?.ext ? `Find large .${c.ext} files` : 'Find large files',
+            description: c?.ext
+              ? `Scan for the largest .${c.ext} files (≥${((c.minSize ?? 0) / (1024 * 1024)).toFixed(0)} MB).`
+              : 'Scan for the largest files in the folder.',
             tool: 'find_large_files',
-            args: { rootDir, minSize: intent.criteria?.minSize },
+            args: { rootDir, minSize: c?.minSize, ext: c?.ext },
             risk: 'read',
             requiresConfirmation: false,
             affectedPaths: []

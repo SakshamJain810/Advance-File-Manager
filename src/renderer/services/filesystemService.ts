@@ -15,6 +15,7 @@ import type {
   AgentResponse,
   AgentSessionState,
   DriveInfo,
+  DuplicateGroup,
   FolderVisualization,
   StorageVisualization,
   VisionInput,
@@ -52,6 +53,9 @@ export const filesystemService = {
   startFileDrag(paths: string[]): void {
     getBridge().startFileDrag(paths);
   },
+  openPath(path: string): Promise<OperationResult> {
+    return getBridge().openPath(path);
+  },
   // ---------- Agent foundation ----------
   agentRequest(request: AgentRequest): Promise<OperationResult<AgentResponse>> {
     return getBridge().agentRequest(request);
@@ -82,6 +86,9 @@ export const filesystemService = {
   },
   agentFolderVisualization(dir: string): Promise<OperationResult<FolderVisualization>> {
     return getBridge().agentFolderVisualization(dir);
+  },
+  findDuplicateCandidates(dir: string): Promise<OperationResult<DuplicateGroup[]>> {
+    return getBridge().findDuplicateCandidates(dir);
   },
   readPreview(p: string): Promise<OperationResult<PreviewData>> {
     return getBridge().readPreview(p);

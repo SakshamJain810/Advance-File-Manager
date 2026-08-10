@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, nativeImage } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, shell } from 'electron';
 import { promises as fsp } from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
@@ -38,6 +38,7 @@ import { createDefaultRegistry } from './agent/toolRegistry';
 import { LocalHeuristicProvider } from './agent/llmProvider';
 import { visionRegistry, analyzeVision } from './agent/vision';
 import { buildStorageVisualization, buildFolderVisualization } from './agent/visualization';
+import { duplicateCandidates } from './agent/intelligence';
 import type { OperationResult } from '../shared/types';
 
 // 32x32 blue PNG used as the native OS drag icon (data URL avoids a file dependency).
@@ -99,6 +100,15 @@ function registerIpc(): void {
   ipcMain.handle(IPC.duplicateEntries, (_e, paths: unknown) =>
     isPathList(paths) ? duplicateEntries(paths) : invalidRequest()
   );
+  ipcMain.handle(IPC.openPath, async (_e, p: unknown) => {
+    if (!isNonEmptyString(p)) return invalidRequest();
+    try {
+      const err = await shell.openPath(p);
+      return err ? { ok: false, error: err } : ok();
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Could not open path.' };
+    }
+  });
   ipcMain.handle(IPC.listDrives, () => listDrives());
   ipcMain.handle(IPC.getDrives, async () => ok(await getDrives()));
   ipcMain.handle(IPC.agentRequest, (_e, request: unknown) =>
@@ -121,6 +131,9 @@ function registerIpc(): void {
   ipcMain.handle(IPC.agentStorageVisualization, async () => ok(await buildStorageVisualization()));
   ipcMain.handle(IPC.agentFolderVisualization, async (_e, dir: unknown) =>
     isNonEmptyString(dir) ? ok(await buildFolderVisualization(dir)) : invalidRequest()
+  );
+  ipcMain.handle(IPC.agentDuplicateScan, async (_e, dir: unknown) =>
+    isNonEmptyString(dir) ? ok(await duplicateCandidates(dir)) : invalidRequest()
   );
   ipcMain.handle(IPC.readPreview, (_e, p: unknown) =>
     isNonEmptyString(p) ? readPreview(p) : invalidRequest()
@@ -193,6 +206,9 @@ function createWindow(): void {
 }
 
 app.whenReady().then(() => {
+  // AFM-X uses its own custom top toolbar — remove the native application
+  // menu (File/Edit/View/Window/Help). Native window controls remain.
+  Menu.setApplicationMenu(null);
   registerIpc();
   createWindow();
   app.on('activate', () => {

@@ -47,9 +47,11 @@ export function isAgentContext(v: unknown): v is AgentContext {
   if (v === undefined || v === null) return true;
   if (typeof v !== 'object') return false;
   const o = v as Record<string, unknown>;
-  if ('currentDir' in o && typeof o.currentDir !== 'string') return false;
-  if ('selectedFiles' in o && !isPathList(o.selectedFiles)) return false;
-  if ('selectedDrive' in o && typeof o.selectedDrive !== 'string') return false;
+  // Optional fields may be omitted OR explicitly `undefined` (the renderer's
+  // context builder always includes the keys). Treat undefined as absent.
+  if ('currentDir' in o && o.currentDir !== undefined && typeof o.currentDir !== 'string') return false;
+  if ('selectedFiles' in o && o.selectedFiles !== undefined && !isPathList(o.selectedFiles)) return false;
+  if ('selectedDrive' in o && o.selectedDrive !== undefined && typeof o.selectedDrive !== 'string') return false;
   return true;
 }
 

@@ -6,3 +6,6 @@ out/
 .env
 .env.*
 .DS_Store
+
+# Design reference screenshots (not part of the codebase)
+ChatGPT Image *.png

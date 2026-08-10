@@ -106,6 +106,13 @@ describe('isAgentContext', () => {
     expect(isAgentContext({})).toBe(true);
   });
 
+  it('treats explicitly-undefined optional keys as absent (renderer builder shape)', () => {
+    // The renderer's buildContext() always includes these keys; when there is
+    // no active tab/selection they are `undefined`. This must not be rejected.
+    expect(isAgentContext({ currentDir: undefined, selectedFiles: undefined, selectedDrive: undefined })).toBe(true);
+    expect(isAgentContext({ currentDir: 'C:\\Users', selectedFiles: undefined })).toBe(true);
+  });
+
   it('accepts a well-typed context', () => {
     expect(
       isAgentContext({ currentDir: 'C:\\Users', selectedFiles: ['C:\\a.txt'], selectedDrive: 'C:\\' })

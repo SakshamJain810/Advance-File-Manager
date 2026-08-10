@@ -15,6 +15,7 @@ const bridge: FilesystemBridge = {
   startFileDrag: (paths) => {
     ipcRenderer.send(IPC.startFileDrag, paths);
   },
+  openPath: (path) => ipcRenderer.invoke(IPC.openPath, path),
   agentRequest: (request) => ipcRenderer.invoke(IPC.agentRequest, request),
   agentConfirm: (confirmationId, approved) =>
     ipcRenderer.invoke(IPC.agentConfirm, { confirmationId, approved }),
@@ -38,6 +39,7 @@ const bridge: FilesystemBridge = {
   agentVisionAnalyze: (input) => ipcRenderer.invoke(IPC.agentVisionAnalyze, input),
   agentStorageVisualization: () => ipcRenderer.invoke(IPC.agentStorageVisualization),
   agentFolderVisualization: (dir) => ipcRenderer.invoke(IPC.agentFolderVisualization, dir),
+  findDuplicateCandidates: (dir) => ipcRenderer.invoke(IPC.agentDuplicateScan, dir),
   readPreview: (p) => ipcRenderer.invoke(IPC.readPreview, p),
   search: (options) => ipcRenderer.invoke(IPC.search, options),
   analyzeDirectory: (dir) => ipcRenderer.invoke(IPC.analyzeDirectory, dir),

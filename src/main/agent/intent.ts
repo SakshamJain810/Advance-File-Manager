@@ -78,7 +78,55 @@ const EXT_BY_CATEGORY: Record<string, string[]> = {
   document: ['pdf', 'doc', 'docx', 'txt', 'md', 'rtf', 'odt', 'pages'],
   pdf: ['pdf'],
   archive: ['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'iso'],
+  excel: ['xlsx', 'xls', 'csv'],
+  word: ['docx', 'doc'],
+  powerpoint: ['pptx', 'ppt'],
   code: ['ts', 'tsx', 'js', 'jsx', 'py', 'java', 'c', 'h', 'cpp', 'go', 'rs', 'rb', 'html', 'css', 'json', 'yml', 'yaml', 'sql']
+};
+
+/**
+ * Bare extension words usable directly in a request ("ZIP files", "MP4 files").
+ * Anything here is recognized without a dot or a category word.
+ */
+const KNOWN_EXTENSION_WORDS: Record<string, string> = {
+  zip: 'zip',
+  rar: 'rar',
+  '7z': '7z',
+  gz: 'gz',
+  tar: 'tar',
+  iso: 'iso',
+  exe: 'exe',
+  msi: 'msi',
+  apk: 'apk',
+  pdf: 'pdf',
+  txt: 'txt',
+  md: 'md',
+  log: 'log',
+  csv: 'csv',
+  json: 'json',
+  xml: 'xml',
+  sql: 'sql',
+  png: 'png',
+  jpg: 'jpg',
+  jpeg: 'jpeg',
+  gif: 'gif',
+  bmp: 'bmp',
+  webp: 'webp',
+  svg: 'svg',
+  mp4: 'mp4',
+  mkv: 'mkv',
+  avi: 'avi',
+  mov: 'mov',
+  webm: 'webm',
+  mp3: 'mp3',
+  wav: 'wav',
+  flac: 'flac',
+  doc: 'doc',
+  docx: 'docx',
+  xls: 'xls',
+  xlsx: 'xlsx',
+  ppt: 'ppt',
+  pptx: 'pptx'
 };
 
 const HOME_FOLDERS: Record<string, string> = {
@@ -158,13 +206,18 @@ function parseTime(raw: string): { minModified?: number; maxModified?: number } 
 
 function parseExtension(raw: string): string | null {
   const lower = raw.toLowerCase();
-  // explicit ".pdf" / "pdf files"
+  // explicit ".pdf" / ".zip" anywhere
   const dot = lower.match(/\.([a-z0-9]{1,8})\b/);
   if (dot) return dot[1];
-  // category words
+  // bare extension word: "zip files", "mp4 files", "pdfs" — checked BEFORE
+  // categories so that "PNG images" resolves to png rather than the generic
+  // image category's first entry.
+  for (const [word, ext] of Object.entries(KNOWN_EXTENSION_WORDS)) {
+    if (new RegExp(`\\b${word}s?\\b`, 'i').test(lower)) return ext;
+  }
+  // category words (video, image, pdf, excel, …)
   for (const [category, exts] of Object.entries(EXT_BY_CATEGORY)) {
     if (new RegExp(`\\b${category}s?\\b`, 'i').test(lower)) {
-      // Return first ext as the primary filter
       return exts[0];
     }
   }
@@ -352,7 +405,9 @@ export function parseIntent(rawText: string, ctx?: AgentContext): ParsedIntent {
       kind: 'find_large_files',
       criteria: {
         rootDir: parseLocation(raw, ctx) ?? ctx?.currentDir ?? os.homedir(),
-        minSize: parseSize(raw) ?? 100 * 1024 * 1024
+        minSize: parseSize(raw) ?? 100 * 1024 * 1024,
+        // Combined type + size: "videos larger than 500 MB" → ext filter too.
+        ext: parseExtension(raw) ?? undefined
       },
       explanation: 'Find large files by size.',
       confidence: 'high'

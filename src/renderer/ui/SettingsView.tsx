@@ -28,16 +28,6 @@ export function SettingsView(): React.JSX.Element {
       <div className="panel-body">
         {error && <div className="banner error">{error}</div>}
         <div className="form-row">
-          <label className="form-label">
-            <input
-              type="checkbox"
-              checked={settings.showPreviewPanel}
-              onChange={(e) => void settingsController.patch({ showPreviewPanel: e.target.checked })}
-            />
-            Show preview panel
-          </label>
-        </div>
-        <div className="form-row">
           <label className="form-label">Startup location</label>
           <select
             value={settings.startupLocation}
