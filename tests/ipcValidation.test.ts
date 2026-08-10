@@ -4,7 +4,11 @@ import {
   isNonEmptyString,
   isPathList,
   isSearchOptions,
-  isAppSettings
+  isAppSettings,
+  isAgentContext,
+  isAgentRequest,
+  isAgentConfirmationPayload,
+  isVisionInput
 } from '../src/main/ipcValidation';
 
 describe('invalidRequest', () => {
@@ -93,5 +97,70 @@ describe('isAppSettings', () => {
     expect(isAppSettings({ startupLocation: 'start' })).toBe(false);
     expect(isAppSettings({ confirmDelete: 1 })).toBe(false);
     expect(isAppSettings({ lastDirectory: 42 })).toBe(false);
+  });
+});
+
+describe('isAgentContext', () => {
+  it('accepts empty / missing context', () => {
+    expect(isAgentContext(undefined)).toBe(true);
+    expect(isAgentContext({})).toBe(true);
+  });
+
+  it('accepts a well-typed context', () => {
+    expect(
+      isAgentContext({ currentDir: 'C:\\Users', selectedFiles: ['C:\\a.txt'], selectedDrive: 'C:\\' })
+    ).toBe(true);
+  });
+
+  it('rejects malformed context', () => {
+    expect(isAgentContext('x')).toBe(false);
+    expect(isAgentContext({ currentDir: 42 })).toBe(false);
+    expect(isAgentContext({ selectedFiles: ['ok', 7] })).toBe(false);
+    expect(isAgentContext({ selectedDrive: 42 })).toBe(false);
+  });
+});
+
+describe('isAgentRequest', () => {
+  it('accepts a valid request', () => {
+    expect(isAgentRequest({ id: 'r1', text: 'find pdfs' })).toBe(true);
+    expect(isAgentRequest({ id: 'r1', text: 'find pdfs', context: { currentDir: 'C:\\' } })).toBe(true);
+  });
+
+  it('rejects invalid requests', () => {
+    expect(isAgentRequest(null)).toBe(false);
+    expect(isAgentRequest('request')).toBe(false);
+    expect(isAgentRequest({ text: 'no id' })).toBe(false);
+    expect(isAgentRequest({ id: 'r1' })).toBe(false);
+    expect(isAgentRequest({ id: '', text: 'x' })).toBe(false);
+    expect(isAgentRequest({ id: 'r1', text: '' })).toBe(false);
+    expect(isAgentRequest({ id: 'r1', text: 'x'.repeat(2001) })).toBe(false);
+    expect(isAgentRequest({ id: 'r1', text: 'x', context: { selectedFiles: 'not-array' } })).toBe(false);
+  });
+});
+
+describe('isAgentConfirmationPayload', () => {
+  it('accepts a valid payload', () => {
+    expect(isAgentConfirmationPayload({ confirmationId: 'c1', approved: true })).toBe(true);
+    expect(isAgentConfirmationPayload({ confirmationId: 'c1', approved: false })).toBe(true);
+  });
+
+  it('rejects malformed payloads', () => {
+    expect(isAgentConfirmationPayload(null)).toBe(false);
+    expect(isAgentConfirmationPayload({ confirmationId: '', approved: true })).toBe(false);
+    expect(isAgentConfirmationPayload({ confirmationId: 'c1' })).toBe(false);
+    expect(isAgentConfirmationPayload({ confirmationId: 'c1', approved: 'yes' })).toBe(false);
+  });
+});
+
+describe('isVisionInput', () => {
+  it('accepts valid vision inputs', () => {
+    expect(isVisionInput({ type: 'screenshot', data: {} })).toBe(true);
+    expect(isVisionInput({ type: 'file_preview', data: null })).toBe(true);
+  });
+
+  it('rejects malformed vision inputs', () => {
+    expect(isVisionInput(null)).toBe(false);
+    expect(isVisionInput({ type: 'video', data: {} })).toBe(false);
+    expect(isVisionInput({ type: 'screenshot' })).toBe(false);
   });
 });

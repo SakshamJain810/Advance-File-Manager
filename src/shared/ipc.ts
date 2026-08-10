@@ -7,6 +7,7 @@ export const IPC = {
   deleteEntries: 'filesystem:deleteEntries',
   duplicateEntries: 'filesystem:duplicateEntries',
   listDrives: 'filesystem:listDrives',
+  getDrives: 'filesystem:getDrives',
   startFileDrag: 'filesystem:startFileDrag',
   readPreview: 'filesystem:readPreview',
   search: 'filesystem:search',
@@ -18,5 +19,16 @@ export const IPC = {
   saveSettings: 'app:saveSettings',
   watchDirectory: 'app:watchDirectory',
   unwatchDirectory: 'app:unwatchDirectory',
-  directoryChanged: 'app:directoryChanged'
+  directoryChanged: 'app:directoryChanged',
+  // ---------- Agent foundation ----------
+  agentRequest: 'agent:request',
+  agentConfirm: 'agent:confirm',
+  agentCancel: 'agent:cancel',
+  agentGetState: 'agent:getState',
+  agentEvent: 'agent:event',
+  agentState: 'agent:state',
+  agentVisionStatus: 'agent:visionStatus',
+  agentVisionAnalyze: 'agent:visionAnalyze',
+  agentStorageVisualization: 'agent:storageVisualization',
+  agentFolderVisualization: 'agent:folderVisualization'
 } as const;

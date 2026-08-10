@@ -11,9 +11,33 @@ const bridge: FilesystemBridge = {
   deleteEntries: (paths) => ipcRenderer.invoke(IPC.deleteEntries, paths),
   duplicateEntries: (paths) => ipcRenderer.invoke(IPC.duplicateEntries, paths),
   listDrives: () => ipcRenderer.invoke(IPC.listDrives),
+  getDrives: () => ipcRenderer.invoke(IPC.getDrives),
   startFileDrag: (paths) => {
     ipcRenderer.send(IPC.startFileDrag, paths);
   },
+  agentRequest: (request) => ipcRenderer.invoke(IPC.agentRequest, request),
+  agentConfirm: (confirmationId, approved) =>
+    ipcRenderer.invoke(IPC.agentConfirm, { confirmationId, approved }),
+  agentCancel: () => ipcRenderer.invoke(IPC.agentCancel),
+  agentGetState: () => ipcRenderer.invoke(IPC.agentGetState),
+  onAgentEvent: (cb) => {
+    const listener = (_e: Electron.IpcRendererEvent, event: Parameters<typeof cb>[0]) => cb(event);
+    ipcRenderer.on(IPC.agentEvent, listener);
+    return () => {
+      ipcRenderer.removeListener(IPC.agentEvent, listener);
+    };
+  },
+  onAgentState: (cb) => {
+    const listener = (_e: Electron.IpcRendererEvent, state: Parameters<typeof cb>[0]) => cb(state);
+    ipcRenderer.on(IPC.agentState, listener);
+    return () => {
+      ipcRenderer.removeListener(IPC.agentState, listener);
+    };
+  },
+  agentVisionStatus: () => ipcRenderer.invoke(IPC.agentVisionStatus),
+  agentVisionAnalyze: (input) => ipcRenderer.invoke(IPC.agentVisionAnalyze, input),
+  agentStorageVisualization: () => ipcRenderer.invoke(IPC.agentStorageVisualization),
+  agentFolderVisualization: (dir) => ipcRenderer.invoke(IPC.agentFolderVisualization, dir),
   readPreview: (p) => ipcRenderer.invoke(IPC.readPreview, p),
   search: (options) => ipcRenderer.invoke(IPC.search, options),
   analyzeDirectory: (dir) => ipcRenderer.invoke(IPC.analyzeDirectory, dir),

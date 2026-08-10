@@ -24,11 +24,20 @@ import {
 import { setWatcherSender, watchDirectory, unwatchDirectory, stopAllWatchers } from './watcher';
 import {
   invalidRequest,
+  isAgentConfirmationPayload,
+  isAgentRequest,
   isAppSettings,
   isNonEmptyString,
   isPathList,
-  isSearchOptions
+  isSearchOptions,
+  isVisionInput
 } from './ipcValidation';
+import { getDrives } from './drives';
+import { AgentOrchestrator } from './agent/orchestrator';
+import { createDefaultRegistry } from './agent/toolRegistry';
+import { LocalHeuristicProvider } from './agent/llmProvider';
+import { visionRegistry, analyzeVision } from './agent/vision';
+import { buildStorageVisualization, buildFolderVisualization } from './agent/visualization';
 import type { OperationResult } from '../shared/types';
 
 // 32x32 blue PNG used as the native OS drag icon (data URL avoids a file dependency).
@@ -53,6 +62,23 @@ function listDrives(): Promise<OperationResult<string[]>> {
   ).then((arr) => ok(arr.filter((d): d is string => d !== null)));
 }
 
+// ---------- Agent foundation (singleton) ----------
+const registry = createDefaultRegistry();
+const provider = new LocalHeuristicProvider(registry);
+
+function broadcast(channel: string, payload: unknown): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send(channel, payload);
+  }
+}
+
+const orchestrator = new AgentOrchestrator({
+  registry,
+  provider,
+  onEvent: (event) => broadcast(IPC.agentEvent, event),
+  onState: (state) => broadcast(IPC.agentState, state)
+});
+
 function registerIpc(): void {
   ipcMain.handle(IPC.listDirectory, (_e, dir: unknown) =>
     isNonEmptyString(dir) ? listDirectory(dir) : invalidRequest()
@@ -74,6 +100,28 @@ function registerIpc(): void {
     isPathList(paths) ? duplicateEntries(paths) : invalidRequest()
   );
   ipcMain.handle(IPC.listDrives, () => listDrives());
+  ipcMain.handle(IPC.getDrives, async () => ok(await getDrives()));
+  ipcMain.handle(IPC.agentRequest, (_e, request: unknown) =>
+    isAgentRequest(request) ? orchestrator.submit(request).then(ok) : invalidRequest()
+  );
+  ipcMain.handle(IPC.agentConfirm, (_e, payload: unknown) =>
+    isAgentConfirmationPayload(payload)
+      ? orchestrator.confirm(payload.confirmationId, payload.approved)
+      : invalidRequest()
+  );
+  ipcMain.handle(IPC.agentCancel, () => {
+    orchestrator.cancel();
+    return ok();
+  });
+  ipcMain.handle(IPC.agentGetState, () => ok(orchestrator.getState()));
+  ipcMain.handle(IPC.agentVisionStatus, () => ok(visionRegistry.status()));
+  ipcMain.handle(IPC.agentVisionAnalyze, async (_e, input: unknown) =>
+    isVisionInput(input) ? ok(await analyzeVision(input)) : invalidRequest()
+  );
+  ipcMain.handle(IPC.agentStorageVisualization, async () => ok(await buildStorageVisualization()));
+  ipcMain.handle(IPC.agentFolderVisualization, async (_e, dir: unknown) =>
+    isNonEmptyString(dir) ? ok(await buildFolderVisualization(dir)) : invalidRequest()
+  );
   ipcMain.handle(IPC.readPreview, (_e, p: unknown) =>
     isNonEmptyString(p) ? readPreview(p) : invalidRequest()
   );

@@ -1,3 +1,4 @@
+import type { AgentContext, AgentRequest, VisionInput } from '../shared/agentTypes';
 import type { AppSettings, OperationResult, SearchOptions } from '../shared/types';
 
 // ---------- IPC input sanity checks ----------
@@ -36,4 +37,46 @@ export function isAppSettings(v: unknown): v is AppSettings {
   if ('confirmDelete' in o && typeof o.confirmDelete !== 'boolean') return false;
   if ('lastDirectory' in o && o.lastDirectory !== null && typeof o.lastDirectory !== 'string') return false;
   return true;
+}
+
+// ---------- Agent foundation guards ----------
+// The renderer only ever sends AgentRequest/context/confirmation payloads;
+// these guards keep malformed or oversized input out of the orchestrator.
+
+export function isAgentContext(v: unknown): v is AgentContext {
+  if (v === undefined || v === null) return true;
+  if (typeof v !== 'object') return false;
+  const o = v as Record<string, unknown>;
+  if ('currentDir' in o && typeof o.currentDir !== 'string') return false;
+  if ('selectedFiles' in o && !isPathList(o.selectedFiles)) return false;
+  if ('selectedDrive' in o && typeof o.selectedDrive !== 'string') return false;
+  return true;
+}
+
+export function isAgentRequest(v: unknown): v is AgentRequest {
+  if (typeof v !== 'object' || v === null) return false;
+  const o = v as Record<string, unknown>;
+  if (typeof o.id !== 'string' || o.id.length === 0) return false;
+  if (typeof o.text !== 'string' || o.text.length === 0 || o.text.length > 2000) return false;
+  return isAgentContext(o.context);
+}
+
+export interface AgentConfirmationPayload {
+  confirmationId: string;
+  approved: boolean;
+}
+
+export function isAgentConfirmationPayload(v: unknown): v is AgentConfirmationPayload {
+  if (typeof v !== 'object' || v === null) return false;
+  const o = v as Record<string, unknown>;
+  return typeof o.confirmationId === 'string' && o.confirmationId.length > 0 && typeof o.approved === 'boolean';
+}
+
+export function isVisionInput(v: unknown): v is VisionInput {
+  if (typeof v !== 'object' || v === null) return false;
+  const o = v as Record<string, unknown>;
+  if (o.type !== 'screenshot' && o.type !== 'file_preview' && o.type !== 'folder_visualization' && o.type !== 'ui_state') {
+    return false;
+  }
+  return 'data' in o;
 }

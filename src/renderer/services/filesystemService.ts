@@ -9,6 +9,17 @@ import type {
   SearchOptions,
   SearchResult
 } from '../../shared/types';
+import type {
+  AgentEvent,
+  AgentRequest,
+  AgentResponse,
+  AgentSessionState,
+  DriveInfo,
+  FolderVisualization,
+  StorageVisualization,
+  VisionInput,
+  VisionResult
+} from '../../shared/agentTypes';
 
 export const filesystemService = {
   listDirectory(dir: string): Promise<OperationResult<FileEntry[]>> {
@@ -35,8 +46,42 @@ export const filesystemService = {
   listDrives(): Promise<OperationResult<string[]>> {
     return getBridge().listDrives();
   },
+  getDrives(): Promise<OperationResult<DriveInfo[]>> {
+    return getBridge().getDrives();
+  },
   startFileDrag(paths: string[]): void {
     getBridge().startFileDrag(paths);
+  },
+  // ---------- Agent foundation ----------
+  agentRequest(request: AgentRequest): Promise<OperationResult<AgentResponse>> {
+    return getBridge().agentRequest(request);
+  },
+  agentConfirm(confirmationId: string, approved: boolean): Promise<OperationResult> {
+    return getBridge().agentConfirm(confirmationId, approved);
+  },
+  agentCancel(): Promise<OperationResult> {
+    return getBridge().agentCancel();
+  },
+  agentGetState(): Promise<OperationResult<AgentSessionState>> {
+    return getBridge().agentGetState();
+  },
+  onAgentEvent(cb: (event: AgentEvent) => void): () => void {
+    return getBridge().onAgentEvent(cb);
+  },
+  onAgentState(cb: (state: AgentSessionState) => void): () => void {
+    return getBridge().onAgentState(cb);
+  },
+  agentVisionStatus(): Promise<OperationResult<VisionResult>> {
+    return getBridge().agentVisionStatus();
+  },
+  agentVisionAnalyze(input: VisionInput): Promise<OperationResult<VisionResult>> {
+    return getBridge().agentVisionAnalyze(input);
+  },
+  agentStorageVisualization(): Promise<OperationResult<StorageVisualization>> {
+    return getBridge().agentStorageVisualization();
+  },
+  agentFolderVisualization(dir: string): Promise<OperationResult<FolderVisualization>> {
+    return getBridge().agentFolderVisualization(dir);
   },
   readPreview(p: string): Promise<OperationResult<PreviewData>> {
     return getBridge().readPreview(p);

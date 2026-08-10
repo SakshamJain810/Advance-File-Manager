@@ -59,6 +59,43 @@ body {
   background: #3a4457;
 }
 
+.sidebar-section {
+  margin: 10px 14px 2px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #8b8b95;
+}
+
+.sidebar-hint {
+  padding: 4px 14px;
+  font-size: 11px;
+  color: #6b6b74;
+}
+
+.drive-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 14px;
+}
+
+.drive-label {
+  font-weight: 600;
+  color: #b6b8c1;
+}
+
+.drive-free {
+  font-size: 11px;
+  color: #8b8b95;
+}
+
+.drive-item.unavailable {
+  opacity: 0.55;
+  cursor: default;
+}
+
 /* ---------- Main area ---------- */
 .main-area {
   flex: 1;

@@ -1,3 +1,15 @@
+import type {
+  AgentEvent,
+  AgentRequest,
+  AgentResponse,
+  AgentSessionState,
+  DriveInfo,
+  FolderVisualization,
+  StorageVisualization,
+  VisionInput,
+  VisionResult
+} from './agentTypes';
+
 export type EntryKind = 'file' | 'directory';
 
 export interface FileEntry {
@@ -38,7 +50,22 @@ export interface FilesystemBridge {
   deleteEntries(paths: string[]): Promise<OperationResult>;
   duplicateEntries(paths: string[]): Promise<OperationResult<DuplicateResult>>;
   listDrives(): Promise<OperationResult<string[]>>;
+  getDrives(): Promise<OperationResult<DriveInfo[]>>;
   startFileDrag(paths: string[]): void;
+
+  // ---------- Agent foundation ----------
+  agentRequest(request: AgentRequest): Promise<OperationResult<AgentResponse>>;
+  agentConfirm(confirmationId: string, approved: boolean): Promise<OperationResult>;
+  agentCancel(): Promise<OperationResult>;
+  agentGetState(): Promise<OperationResult<AgentSessionState>>;
+  onAgentEvent(cb: (event: AgentEvent) => void): () => void;
+  onAgentState(cb: (state: AgentSessionState) => void): () => void;
+
+  // ---------- Vision / visualization foundation ----------
+  agentVisionStatus(): Promise<OperationResult<VisionResult>>;
+  agentVisionAnalyze(input: VisionInput): Promise<OperationResult<VisionResult>>;
+  agentStorageVisualization(): Promise<OperationResult<StorageVisualization>>;
+  agentFolderVisualization(dir: string): Promise<OperationResult<FolderVisualization>>;
 
   readPreview(path: string): Promise<OperationResult<PreviewData>>;
   search(options: SearchOptions): Promise<OperationResult<SearchResult>>;
