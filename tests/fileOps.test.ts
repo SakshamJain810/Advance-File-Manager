@@ -1,0 +1,307 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { promises as fsp } from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import {
+  validateNewName,
+  renameEntry,
+  copyEntries,
+  moveEntries,
+  deleteEntries,
+  duplicateEntries
+} from '../src/main/fileOps';
+
+let tmp: string;
+
+beforeEach(async () => {
+  tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'afm-fileops-'));
+});
+
+afterEach(async () => {
+  await fsp.rm(tmp, { recursive: true, force: true });
+});
+
+function p(...parts: string[]): string {
+  return path.join(tmp, ...parts);
+}
+
+async function writeFile(p: string, content = 'hello'): Promise<void> {
+  await fsp.mkdir(path.dirname(p), { recursive: true });
+  await fsp.writeFile(p, content, 'utf8');
+}
+
+async function exists(p: string): Promise<boolean> {
+  try {
+    await fsp.access(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+describe('validateNewName', () => {
+  it('rejects empty and whitespace-only names', () => {
+    expect(validateNewName('')).not.toBeNull();
+    expect(validateNewName('   ')).not.toBeNull();
+  });
+
+  it('rejects names with invalid characters', () => {
+    expect(validateNewName('a<b')).not.toBeNull();
+    expect(validateNewName('a>b')).not.toBeNull();
+    expect(validateNewName('a:b')).not.toBeNull();
+    expect(validateNewName('a"b')).not.toBeNull();
+    expect(validateNewName('a/b')).not.toBeNull();
+    expect(validateNewName('a\\b')).not.toBeNull();
+    expect(validateNewName('a|b')).not.toBeNull();
+    expect(validateNewName('a?b')).not.toBeNull();
+    expect(validateNewName('a*b')).not.toBeNull();
+  });
+
+  it('rejects Windows reserved device names (case-insensitive)', () => {
+    for (const name of ['CON', 'con', 'Prn', 'AUX', 'NUL', 'COM1', 'COM9', 'LPT1', 'LPT9']) {
+      expect(validateNewName(name)).not.toBeNull();
+    }
+  });
+
+  it('rejects names with leading space or trailing space/period', () => {
+    expect(validateNewName(' leading.txt')).not.toBeNull();
+    expect(validateNewName('trailing ')).not.toBeNull();
+    expect(validateNewName('trailing.')).not.toBeNull();
+  });
+
+  it('accepts valid names', () => {
+    expect(validateNewName('report.txt')).toBeNull();
+    expect(validateNewName('My Folder')).toBeNull();
+    expect(validateNewName('COM10.txt')).toBeNull();
+    expect(validateNewName('ümlaut-2024.md')).toBeNull();
+  });
+});
+
+describe('renameEntry', () => {
+  it('renames a file and returns the new path', async () => {
+    const src = p('old.txt');
+    await writeFile(src, 'data');
+    const res = await renameEntry(src, 'new.txt');
+    expect(res.ok).toBe(true);
+    expect(res.data).toBe(p('new.txt'));
+    await expect(fsp.access(p('new.txt'))).resolves.toBeUndefined();
+    await expect(fsp.access(src)).rejects.toThrow();
+  });
+
+  it('rejects renaming onto an existing item', async () => {
+    const src = p('a.txt');
+    await writeFile(src);
+    await writeFile(p('b.txt'));
+    const res = await renameEntry(src, 'b.txt');
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/already exists/i);
+  });
+
+  it('returns the same path when the name is unchanged', async () => {
+    const src = p('a.txt');
+    await writeFile(src);
+    const res = await renameEntry(src, 'a.txt');
+    expect(res.ok).toBe(true);
+    expect(res.data).toBe(src);
+  });
+
+  it('rejects invalid names', async () => {
+    const src = p('a.txt');
+    await writeFile(src);
+    const res = await renameEntry(src, 'bad<b>name');
+    expect(res.ok).toBe(false);
+    expect(res.error).not.toBeUndefined();
+    // original untouched
+    await expect(fsp.access(src)).resolves.toBeUndefined();
+  });
+
+  it('reports missing source', async () => {
+    const res = await renameEntry(p('missing.txt'), 'x.txt');
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/does not exist/i);
+  });
+});
+
+describe('copyEntries', () => {
+  it('copies a file into a destination directory', async () => {
+    const src = p('file.txt');
+    await writeFile(src, 'content');
+    const destDir = p('dest');
+    await fsp.mkdir(destDir);
+    const res = await copyEntries([src], destDir);
+    expect(res.ok).toBe(true);
+    expect(res.data?.pasted).toEqual([p('dest', 'file.txt')]);
+    expect(await fsp.readFile(p('dest', 'file.txt'), 'utf8')).toBe('content');
+  });
+
+  it('prevents copying a folder into itself', async () => {
+    const folder = p('folder');
+    await fsp.mkdir(folder);
+    const res = await copyEntries([folder], folder);
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/into itself/i);
+  });
+
+  it('prevents copying a folder into one of its subfolders', async () => {
+    const folder = p('folder');
+    const sub = p('folder', 'sub');
+    await fsp.mkdir(sub, { recursive: true });
+    const res = await copyEntries([folder], sub);
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/into itself/i);
+  });
+
+  it('generates unique destination names for repeated copies', async () => {
+    const src = p('a.txt');
+    await writeFile(src);
+    const destDir = p('dest');
+    await fsp.mkdir(destDir);
+    await copyEntries([src], destDir);
+    await copyEntries([src], destDir);
+    const third = await copyEntries([src], destDir);
+    expect(third.ok).toBe(true);
+    // Naming scheme: `a.txt` -> `a - copy.txt` -> `a - copy (2).txt` (the
+    // unnumbered `- copy` is the first duplicate; numbered copies start at 2).
+    expect(third.data?.pasted).toEqual([p('dest', 'a - copy (2).txt')]);
+    await expect(fsp.access(p('dest', 'a.txt'))).resolves.toBeUndefined();
+    await expect(fsp.access(p('dest', 'a - copy.txt'))).resolves.toBeUndefined();
+    await expect(fsp.access(p('dest', 'a - copy (2).txt'))).resolves.toBeUndefined();
+  });
+
+  it('copies directories recursively', async () => {
+    const src = p('srcDir');
+    await writeFile(p('srcDir', 'nested', 'file.txt'), 'deep');
+    const destDir = p('dest');
+    await fsp.mkdir(destDir);
+    const res = await copyEntries([src], destDir);
+    expect(res.ok).toBe(true);
+    expect(await fsp.readFile(p('dest', 'srcDir', 'nested', 'file.txt'), 'utf8')).toBe('deep');
+  });
+
+  it('rejects a non-directory destination', async () => {
+    const src = p('a.txt');
+    await writeFile(src);
+    const notDir = p('notDir.txt');
+    await writeFile(notDir);
+    const res = await copyEntries([src], notDir);
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/not a directory/i);
+  });
+
+  it('rejects a missing source', async () => {
+    const destDir = p('dest');
+    await fsp.mkdir(destDir);
+    const res = await copyEntries([p('ghost.txt')], destDir);
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/no longer exists/i);
+  });
+});
+
+describe('moveEntries', () => {
+  it('moves a file and removes the source', async () => {
+    const src = p('a.txt');
+    await writeFile(src, 'moveme');
+    const destDir = p('dest');
+    await fsp.mkdir(destDir);
+    const res = await moveEntries([src], destDir);
+    expect(res.ok).toBe(true);
+    expect(res.data?.pasted).toEqual([p('dest', 'a.txt')]);
+    await expect(fsp.access(p('dest', 'a.txt'))).resolves.toBeUndefined();
+    await expect(fsp.access(src)).rejects.toThrow();
+  });
+
+  it('no-ops when the source is already in the destination', async () => {
+    const src = p('a.txt');
+    await writeFile(src);
+    const res = await moveEntries([src], tmp);
+    expect(res.ok).toBe(true);
+    expect(res.data?.pasted).toEqual([]);
+    await expect(fsp.access(src)).resolves.toBeUndefined();
+  });
+
+  it('prevents moving a folder into itself', async () => {
+    const folder = p('folder');
+    await fsp.mkdir(folder);
+    const res = await moveEntries([folder], folder);
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/into itself/i);
+  });
+
+  it('rejects moving onto an existing item', async () => {
+    const src = p('a.txt');
+    await writeFile(src);
+    await writeFile(p('dest', 'a.txt'), 'existing');
+    const res = await moveEntries([src], p('dest'));
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/already contains/i);
+  });
+
+  it('falls back to copy+delete when rename throws EXDEV', async () => {
+    const src = p('a.txt');
+    await writeFile(src, 'cross-device');
+    const destDir = p('dest');
+    await fsp.mkdir(destDir);
+
+    const spy = vi
+      .spyOn(fsp, 'rename')
+      .mockRejectedValue(Object.assign(new Error('EXDEV'), { code: 'EXDEV' }));
+    try {
+      const res = await moveEntries([src], destDir);
+      expect(res.ok).toBe(true);
+      expect(res.data?.pasted).toEqual([p('dest', 'a.txt')]);
+      // copy happened, source removed
+      expect(await fsp.readFile(p('dest', 'a.txt'), 'utf8')).toBe('cross-device');
+      await expect(fsp.access(src)).rejects.toThrow();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('reports a missing source', async () => {
+    const destDir = p('dest');
+    await fsp.mkdir(destDir);
+    const res = await moveEntries([p('ghost.txt')], destDir);
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/no longer exists/i);
+  });
+});
+
+describe('deleteEntries', () => {
+  it('deletes files and directories recursively', async () => {
+    await writeFile(p('a.txt'));
+    await writeFile(p('dir', 'nested', 'b.txt'));
+    const res = await deleteEntries([p('a.txt'), p('dir')]);
+    expect(res.ok).toBe(true);
+    expect(await exists(p('a.txt'))).toBe(false);
+    expect(await exists(p('dir'))).toBe(false);
+  });
+
+  it('tolerates missing paths (force delete)', async () => {
+    const res = await deleteEntries([p('ghost.txt')]);
+    expect(res.ok).toBe(true);
+  });
+
+  it('handles an empty list', async () => {
+    const res = await deleteEntries([]);
+    expect(res.ok).toBe(true);
+  });
+});
+
+describe('duplicateEntries', () => {
+  it('duplicates a file with a unique name', async () => {
+    const src = p('a.txt');
+    await writeFile(src, 'dup');
+    const res = await duplicateEntries([src]);
+    expect(res.ok).toBe(true);
+    expect(res.data?.created).toEqual([p('a - copy.txt')]);
+    expect(await fsp.readFile(p('a - copy.txt'), 'utf8')).toBe('dup');
+  });
+
+  it('duplicates directories recursively', async () => {
+    await writeFile(p('folder', 'nested', 'file.txt'), 'deep');
+    const res = await duplicateEntries([p('folder')]);
+    expect(res.ok).toBe(true);
+    expect(res.data?.created).toEqual([p('folder - copy')]);
+    expect(await fsp.readFile(p('folder - copy', 'nested', 'file.txt'), 'utf8')).toBe('deep');
+  });
+});

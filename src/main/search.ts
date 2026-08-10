@@ -31,6 +31,12 @@ export async function search(options: SearchOptions): Promise<OperationResult<Se
   let visited = 0;
   let truncated = false;
 
+  // Directories already walked, keyed by their real (symlink/junction-resolved)
+  // path. Windows junctions are reparse points that `stat` reports as
+  // directories; without this set a junction back to an ancestor would be
+  // followed forever.
+  const walkedDirs = new Set<string>();
+
   const matchesName = (name: string): boolean => {
     if (query.length === 0) return true;
     return name.toLowerCase().includes(query);
@@ -47,6 +53,16 @@ export async function search(options: SearchOptions): Promise<OperationResult<Se
 
   async function walk(dir: string, depth: number): Promise<void> {
     if (truncated || depth > maxDepth) return;
+    // Resolve once per directory: junction loops resolve back to an ancestor
+    // whose realpath is already in the set, so we stop descending.
+    let realDir: string;
+    try {
+      realDir = await fsp.realpath(dir);
+    } catch {
+      realDir = dir; // path disappeared or is inaccessible — use literal path
+    }
+    if (walkedDirs.has(realDir)) return;
+    walkedDirs.add(realDir);
     let names: string[];
     try {
       names = await fsp.readdir(dir);

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, nativeImage } from 'electron';
 import { promises as fsp } from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
@@ -22,9 +22,21 @@ import {
   saveSettings
 } from './persistence';
 import { setWatcherSender, watchDirectory, unwatchDirectory, stopAllWatchers } from './watcher';
-import type { AppSettings, SearchOptions } from '../shared/types';
+import {
+  invalidRequest,
+  isAppSettings,
+  isNonEmptyString,
+  isPathList,
+  isSearchOptions
+} from './ipcValidation';
+import type { OperationResult } from '../shared/types';
 
-function listDrives(): Promise<import('../shared/types').OperationResult<string[]>> {
+// 32x32 blue PNG used as the native OS drag icon (data URL avoids a file dependency).
+const DRAG_ICON_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAALklEQVR4nO3OIQEAAAgDsEcjGs1PDMzE/DLbfoqAgICAgICAgICAgICAgMB34ABGofiXc8iddAAAAABJRU5ErkJggg==';
+
+// IPC input sanity checks live in ./ipcValidation (pure module, unit-tested).
+function listDrives(): Promise<OperationResult<string[]>> {
   const letters: string[] = [];
   for (let c = 65; c <= 90; c += 1) {
     letters.push(`${String.fromCharCode(c)}:\\`);
@@ -42,35 +54,68 @@ function listDrives(): Promise<import('../shared/types').OperationResult<string[
 }
 
 function registerIpc(): void {
-  ipcMain.handle(IPC.listDirectory, (_e, dir: string) => listDirectory(dir));
+  ipcMain.handle(IPC.listDirectory, (_e, dir: unknown) =>
+    isNonEmptyString(dir) ? listDirectory(dir) : invalidRequest()
+  );
   ipcMain.handle(IPC.getHomeDirectory, () => ok(os.homedir()));
-  ipcMain.handle(IPC.renameEntry, (_e, p: string, newName: string) => renameEntry(p, newName));
-  ipcMain.handle(IPC.copyEntries, (_e, sources: string[], destDir: string) => copyEntries(sources, destDir));
-  ipcMain.handle(IPC.moveEntries, (_e, sources: string[], destDir: string) => moveEntries(sources, destDir));
-  ipcMain.handle(IPC.deleteEntries, (_e, paths: string[]) => deleteEntries(paths));
-  ipcMain.handle(IPC.duplicateEntries, (_e, paths: string[]) => duplicateEntries(paths));
+  ipcMain.handle(IPC.renameEntry, (_e, p: unknown, newName: unknown) =>
+    isNonEmptyString(p) && isNonEmptyString(newName) ? renameEntry(p, newName) : invalidRequest()
+  );
+  ipcMain.handle(IPC.copyEntries, (_e, sources: unknown, destDir: unknown) =>
+    isPathList(sources) && isNonEmptyString(destDir) ? copyEntries(sources, destDir) : invalidRequest()
+  );
+  ipcMain.handle(IPC.moveEntries, (_e, sources: unknown, destDir: unknown) =>
+    isPathList(sources) && isNonEmptyString(destDir) ? moveEntries(sources, destDir) : invalidRequest()
+  );
+  ipcMain.handle(IPC.deleteEntries, (_e, paths: unknown) =>
+    isPathList(paths) ? deleteEntries(paths) : invalidRequest()
+  );
+  ipcMain.handle(IPC.duplicateEntries, (_e, paths: unknown) =>
+    isPathList(paths) ? duplicateEntries(paths) : invalidRequest()
+  );
   ipcMain.handle(IPC.listDrives, () => listDrives());
-  ipcMain.handle(IPC.readPreview, (_e, p: string) => readPreview(p));
-  ipcMain.handle(IPC.search, (_e, options: SearchOptions) => search(options));
-  ipcMain.handle(IPC.analyzeDirectory, (_e, dir: string) => analyzeDirectory(dir));
-  ipcMain.handle(IPC.findCleanupCandidates, (_e, dir: string) => findCleanupCandidates(dir));
+  ipcMain.handle(IPC.readPreview, (_e, p: unknown) =>
+    isNonEmptyString(p) ? readPreview(p) : invalidRequest()
+  );
+  ipcMain.handle(IPC.search, (_e, options: unknown) =>
+    isSearchOptions(options) ? search(options) : invalidRequest()
+  );
+  ipcMain.handle(IPC.analyzeDirectory, (_e, dir: unknown) =>
+    isNonEmptyString(dir) ? analyzeDirectory(dir) : invalidRequest()
+  );
+  ipcMain.handle(IPC.findCleanupCandidates, (_e, dir: unknown) =>
+    isNonEmptyString(dir) ? findCleanupCandidates(dir) : invalidRequest()
+  );
   ipcMain.handle(IPC.loadFavorites, () => loadFavorites());
-  ipcMain.handle(IPC.saveFavorites, (_e, favorites: string[]) => saveFavorites(favorites));
+  ipcMain.handle(IPC.saveFavorites, (_e, favorites: unknown) =>
+    isPathList(favorites) ? saveFavorites(favorites) : invalidRequest()
+  );
   ipcMain.handle(IPC.loadSettings, () => loadSettings());
-  ipcMain.handle(IPC.saveSettings, (_e, settings: AppSettings) => saveSettings(settings));
-  ipcMain.handle(IPC.watchDirectory, (_e, dir: string) => {
+  ipcMain.handle(IPC.saveSettings, (_e, settings: unknown) =>
+    isAppSettings(settings) ? saveSettings(settings) : invalidRequest()
+  );
+  ipcMain.handle(IPC.watchDirectory, (_e, dir: unknown) => {
+    if (!isNonEmptyString(dir)) return invalidRequest();
     watchDirectory(dir);
     return ok();
   });
-  ipcMain.handle(IPC.unwatchDirectory, (_e, dir: string) => {
+  ipcMain.handle(IPC.unwatchDirectory, (_e, dir: unknown) => {
+    if (!isNonEmptyString(dir)) return invalidRequest();
     unwatchDirectory(dir);
     return ok();
   });
-  ipcMain.on(IPC.startFileDrag, (e, paths: string[]) => {
-    if (!Array.isArray(paths) || paths.length === 0) return;
-    const first = paths[0];
-    if (typeof first !== 'string') return;
-    e.sender.startDrag({ file: first, icon: '' });
+  ipcMain.on(IPC.startFileDrag, (e, paths: unknown) => {
+    if (!isPathList(paths) || paths.length === 0) return;
+    try {
+      const icon = nativeImage.createFromDataURL(DRAG_ICON_DATA_URL);
+      // `files` carries the full selection; `file` is required by the API and
+      // is overridden by `files` when multiple paths are present.
+      e.sender.startDrag({ file: paths[0], files: paths, icon });
+    } catch (err) {
+      // The window may have been destroyed between send and handling; there is
+      // nothing left to drag — log and move on rather than crashing the app.
+      console.warn('[afm] startDrag failed:', err);
+    }
   });
 }
 
@@ -82,7 +127,11 @@ function createWindow(): void {
       preload: path.join(__dirname, '..', 'preload', 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false
+      // Sandboxed renderer: the preload is bundled (scripts/build-preload.cjs)
+      // into a single file that only requires `electron`, which is supported
+      // in sandboxed preloads. This is safe and keeps a compromised renderer
+      // from reaching Node.js.
+      sandbox: true
     }
   });
   setWatcherSender(win.webContents);

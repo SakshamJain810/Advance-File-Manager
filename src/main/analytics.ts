@@ -19,6 +19,9 @@ export async function analyzeDirectory(rootDir: string): Promise<OperationResult
   let totalSize = 0;
   let visited = 0;
   let truncated = false;
+  // Realpath-keyed set of directories already descended. Prevents infinite
+  // traversal through Windows junctions / symlink cycles.
+  const walkedDirs = new Set<string>();
   const byExt = new Map<string, { count: number; size: number }>();
   const largest: FileEntry[] = [];
   const recent: FileEntry[] = [];
@@ -31,6 +34,14 @@ export async function analyzeDirectory(rootDir: string): Promise<OperationResult
 
   async function walk(dir: string): Promise<void> {
     if (truncated) return;
+    let realDir: string;
+    try {
+      realDir = await fsp.realpath(dir);
+    } catch {
+      realDir = dir;
+    }
+    if (walkedDirs.has(realDir)) return;
+    walkedDirs.add(realDir);
     let names: string[];
     try {
       names = await fsp.readdir(dir);
@@ -112,9 +123,19 @@ export async function findCleanupCandidates(rootDir: string): Promise<OperationR
   let visited = 0;
   let truncated = false;
   const now = Date.now();
+  // Realpath-keyed set of directories already descended (junction/symlink cycle guard).
+  const walkedDirs = new Set<string>();
 
   async function walk(dir: string): Promise<void> {
     if (truncated) return;
+    let realDir: string;
+    try {
+      realDir = await fsp.realpath(dir);
+    } catch {
+      realDir = dir;
+    }
+    if (walkedDirs.has(realDir)) return;
+    walkedDirs.add(realDir);
     let names: string[];
     try {
       names = await fsp.readdir(dir);

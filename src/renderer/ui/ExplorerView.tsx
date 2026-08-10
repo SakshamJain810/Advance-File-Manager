@@ -42,7 +42,8 @@ function EntryRow({
   onOpenInNewTab,
   onContextMenu,
   isDropTarget,
-  isDraggingSource
+  isDraggingSource,
+  onDragStart
 }: {
   entry: FileEntry;
   selected: boolean;
@@ -54,6 +55,7 @@ function EntryRow({
   onContextMenu: (e: React.MouseEvent) => void;
   isDropTarget: boolean;
   isDraggingSource: boolean;
+  onDragStart: (paths: string[]) => void;
 }): React.JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null);
   const tab = useExplorerStore((s) => s.tabs.find((t) => t.id === s.activeTabId));
@@ -93,6 +95,7 @@ function EntryRow({
       explorerController.selectSingle(entry.path);
     }
     explorerController.beginInternalDrag(paths, e.dataTransfer);
+    onDragStart(paths);
     e.stopPropagation();
   };
 
@@ -262,6 +265,10 @@ export function ExplorerView(): React.JSX.Element {
   const [dragSourcePaths, setDragSourcePaths] = useState<string[] | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const anchorRef = useRef<string | null>(null);
+  // Paths of the drag currently in flight + flag so the OS drag handoff happens
+  // exactly once per drag.
+  const dragPathsRef = useRef<string[]>([]);
+  const osDragEscalatedRef = useRef(false);
 
   const cutSet = new Set(clipboardOperation === 'cut' ? clipboardPaths : []);
 
@@ -296,17 +303,37 @@ export function ExplorerView(): React.JSX.Element {
     };
   }, [tab?.currentDir, tab?.id]);
 
-  // Track drags through the list so rows can highlight themselves.
+  // Track drags through the list so rows can highlight themselves, and hand
+  // the drag over to the OS when the pointer leaves the window. The internal
+  // HTML5 drag (custom payload) keeps working while the pointer is inside;
+  // once it exits, Electron's startDrag takes over with the real file paths.
   useEffect(() => {
     const onDragEnd = () => {
       setDragSourcePaths(null);
       setDropTargetPath(null);
+      dragPathsRef.current = [];
+      osDragEscalatedRef.current = false;
+    };
+    const onWindowDragLeave = (e: DragEvent) => {
+      if (osDragEscalatedRef.current) return;
+      if (dragPathsRef.current.length === 0) return;
+      // Leaving the window: no related target and the pointer is at/outside
+      // the window edge.
+      const outside =
+        e.relatedTarget === null &&
+        (e.clientX <= 0 || e.clientY <= 0 || e.clientX >= window.innerWidth || e.clientY >= window.innerHeight);
+      if (outside) {
+        osDragEscalatedRef.current = true;
+        explorerController.beginOsDrag(dragPathsRef.current);
+      }
     };
     window.addEventListener('dragend', onDragEnd);
     window.addEventListener('drop', onDragEnd);
+    window.addEventListener('dragleave', onWindowDragLeave);
     return () => {
       window.removeEventListener('dragend', onDragEnd);
       window.removeEventListener('drop', onDragEnd);
+      window.removeEventListener('dragleave', onWindowDragLeave);
     };
   }, []);
 
@@ -549,6 +576,10 @@ export function ExplorerView(): React.JSX.Element {
             onContextMenu={handleContextMenu(entry)}
             isDropTarget={dropTargetPath === entry.path && entry.kind === 'directory'}
             isDraggingSource={dragSourcePaths?.includes(entry.path) ?? false}
+            onDragStart={(paths) => {
+              dragPathsRef.current = paths;
+              setDragSourcePaths(paths);
+            }}
           />
         ))}
         {menu && (

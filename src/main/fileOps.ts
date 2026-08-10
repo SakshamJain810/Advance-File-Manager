@@ -56,12 +56,29 @@ async function uniqueDestination(dir: string, name: string, isDirName: boolean):
   }
 }
 
-async function copyRecursive(src: string, dest: string): Promise<void> {
+async function copyRecursive(src: string, dest: string, ancestorRealpaths: Set<string>): Promise<void> {
+  // Cycle protection for Windows junctions / symlinks: if this directory's real
+  // path is already on the current recursion chain, it points back at an
+  // ancestor and must not be followed (that would recurse forever). We only
+  // track the ancestor chain (added when descending, removed when returning) so
+  // that a junction to a *sibling* directory is still copied faithfully.
+  let realSrc: string;
+  try {
+    realSrc = await fsp.realpath(src);
+  } catch {
+    realSrc = src;
+  }
   const st = await fsp.stat(src);
   if (st.isDirectory()) {
-    await fsp.mkdir(dest, { recursive: true });
-    for (const child of await fsp.readdir(src)) {
-      await copyRecursive(path.join(src, child), path.join(dest, child));
+    if (ancestorRealpaths.has(realSrc)) return;
+    ancestorRealpaths.add(realSrc);
+    try {
+      await fsp.mkdir(dest, { recursive: true });
+      for (const child of await fsp.readdir(src)) {
+        await copyRecursive(path.join(src, child), path.join(dest, child), ancestorRealpaths);
+      }
+    } finally {
+      ancestorRealpaths.delete(realSrc);
     }
   } else {
     await fsp.copyFile(src, dest);
@@ -170,7 +187,7 @@ export async function copyEntries(
         return { ok: false, error: 'Cannot paste a folder into itself.' };
       }
       const dest = await uniqueDestination(destDir, path.basename(src), dirFlag);
-      await copyRecursive(src, dest);
+      await copyRecursive(src, dest, new Set());
       pasted.push(dest);
     }
     return ok({ pasted });
@@ -203,7 +220,7 @@ export async function moveEntries(
       } catch (err) {
         const e = err as NodeJS.ErrnoException;
         if (e.code === 'EXDEV') {
-          await copyRecursive(src, dest);
+          await copyRecursive(src, dest, new Set());
           await fsp.rm(src, { recursive: true, force: true });
         } else {
           throw err;
@@ -237,7 +254,7 @@ export async function duplicateEntries(paths: string[]): Promise<OperationResult
       }
       const dirFlag = await isDirectory(src);
       const dest = await uniqueDestination(path.dirname(src), path.basename(src), dirFlag);
-      await copyRecursive(src, dest);
+      await copyRecursive(src, dest, new Set());
       created.push(dest);
     }
     return ok({ created });
