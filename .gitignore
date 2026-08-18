@@ -15,3 +15,6 @@ ChatGPT Image *.png
 scripts/probe-*
 scripts/stat-checks.cjs
 scripts/count-entries.cjs
+
+# AI dev tool configuration (local only)
+.claude/
