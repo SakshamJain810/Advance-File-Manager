@@ -4,12 +4,15 @@ import { useViewStore, type SortKey, type SortDir } from '../../store/viewStore'
 import { useToastStore } from '../../store/toastStore';
 import { searchResultsController } from '../../controllers/searchResultsController';
 import { explorerController } from '../../controllers/explorerController';
+import { propertiesController } from '../../controllers/propertiesController';
+import { shareSendToController } from '../../controllers/shareSendToController';
 import { useFavoritesStore } from '../../store/favoritesStore';
 import { favoritesController } from '../../controllers/favoritesController';
 import { buildContextMenu, type ContextMenuItem } from '../../services/contextMenuService';
 import type { FileEntry } from '../../../shared/types';
 import { FileCard } from './FileCard';
 import { FileListItem } from './FileListItem';
+import { ContextMenu } from './ContextMenu';
 import { EmptyState } from './EmptyState';
 import { SelectionSummary } from './SelectionSummary';
 import { semClass } from './tokens';
@@ -102,7 +105,11 @@ export function AgentResultsView(): React.JSX.Element {
         const base = buildContextMenu({
           hasSelection: selectedPaths.length > 0,
           hasClipboard: useSearchResultsStore.getState().collection !== null,
-          targetIsDirectory: menu.target?.kind === 'directory'
+          targetIsDirectory: menu.target?.kind === 'directory',
+          singleTarget: menu.target !== null && selectedPaths.length === 1,
+          targetIsZip: menu.target ? /\.zip$/i.test(menu.target.name) : false,
+          hasLocked: entries.some((e) => selectedPaths.includes(e.path) && e.locked === true),
+          hasUnlocked: entries.some((e) => selectedPaths.includes(e.path) && e.locked !== true)
         });
         // OPEN LOCATION — navigate the Explorer to the original parent folder.
         // Inserted after "Open in New Tab" and only when a single item is targeted.
@@ -122,20 +129,26 @@ export function AgentResultsView(): React.JSX.Element {
   const runMenuAction = (id: ContextMenuItem['id']) => {
     setMenu(null);
     if (!menu?.target) return;
+    const target = menu.target;
     switch (id) {
       case 'open':
-        if (menu.target.kind === 'directory') void searchResultsController.openEntry(menu.target);
+        // Same unified Open service as the Explorer: folders navigate inside
+        // AFM-X, files open with the OS default application.
+        void searchResultsController.openEntry(target);
         break;
       case 'openInNewTab':
-        if (menu.target.kind === 'directory') {
-          void explorerController.openInNewTab(menu.target.path);
+        if (target.kind === 'directory') {
+          void explorerController.openInNewTab(target.path);
         }
         break;
+      case 'openWith':
+        void explorerController.openWith(target.path);
+        break;
       case 'openLocation':
-        void searchResultsController.openLocation(menu.target);
+        void searchResultsController.openLocation(target);
         break;
       case 'rename':
-        searchResultsController.beginRename(menu.target.path);
+        searchResultsController.beginRename(target.path);
         break;
       case 'copy':
         searchResultsController.copySelection();
@@ -149,8 +162,50 @@ export function AgentResultsView(): React.JSX.Element {
       case 'duplicate':
         void searchResultsController.duplicateSelection();
         break;
+      case 'copyPath':
+        void propertiesController.copyText(target.path);
+        break;
+      case 'compress':
+        void explorerController.compressSelection(selectedPaths.length > 0 ? selectedPaths : [target.path]);
+        break;
+      case 'extractHere': {
+        // Extract into the archive's own parent folder (predictable from results).
+        const parent = target.path.replace(/[\\/][^\\/]*$/, '');
+        if (parent && parent !== target.path) void explorerController.extractZipEntry(target.path, parent);
+        break;
+      }
+      case 'extractToFolder': {
+        const parent = target.path.replace(/[\\/][^\\/]*$/, '');
+        if (parent && parent !== target.path) void explorerController.extractZipToFolder(target.path, parent);
+        break;
+      }
+      case 'createShortcut':
+        void explorerController.createShortcutForSelection(undefined, target.path);
+        break;
+      case 'shareSendTo': {
+        // Agent results are real path references — the unified feature works on
+        // them (single or multi selection).
+        const paths = selectedPaths.length > 0 ? selectedPaths : [target.path];
+        const kinds = paths
+          .map((p) => entries.find((e) => e.path === p)?.kind)
+          .filter((k): k is FileEntry['kind'] => k !== undefined);
+        void shareSendToController.open(paths, kinds);
+        break;
+      }
+      case 'properties':
+        propertiesController.open(target.path);
+        break;
       case 'delete':
         void searchResultsController.deleteSelection();
+        break;
+      case 'deletePermanently':
+        void searchResultsController.deletePermanentlySelection();
+        break;
+      case 'newFolder':
+        void explorerController.newFolder();
+        break;
+      case 'refresh':
+        void searchResultsController.refresh();
         break;
     }
   };
@@ -196,11 +251,47 @@ export function AgentResultsView(): React.JSX.Element {
           <span className="results-query">“{collection.query}”</span>
         </div>
         <div className="results-meta">
-          <span>{entries.length} item{entries.length === 1 ? '' : 's'}</span>
+          {collection.totalMatches !== undefined && collection.totalMatches > entries.length ? (
+            <span>
+              {entries.length} of {collection.totalMatches.toLocaleString()} item{collection.totalMatches === 1 ? '' : 's'} shown
+            </span>
+          ) : (
+            <span>{entries.length} item{entries.length === 1 ? '' : 's'}</span>
+          )}
           {collection.totalSize > 0 && <span>· {formatBytesShort(collection.totalSize)}</span>}
-          {collection.scope && <span className="results-scope" title={collection.scope}>· {collection.scope}</span>}
+          {collection.scope && (
+            <span className="results-scope" title={collection.scope}>
+              · Scope: {collection.scopeType === 'this_pc' ? 'THIS PC' : collection.scope}
+            </span>
+          )}
+          {collection.scopeType === 'this_pc' &&
+            collection.searchedDrives !== undefined &&
+            collection.searchedDrives.length > 0 && (
+              <span className="results-scope">
+                · Drives searched: {collection.searchedDrives.length} ({collection.searchedDrives.join(', ')})
+              </span>
+            )}
           {collection.durationMs > 0 && <span>· {collection.durationMs} ms</span>}
         </div>
+        {collection.scopeType === 'this_pc' && collection.skippedDrives && collection.skippedDrives.length > 0 && (
+          <div className="results-subnote">
+            Skipped {collection.skippedDrives.length} inaccessible drive{collection.skippedDrives.length === 1 ? '' : 's'} (
+            {collection.skippedDrives.join(', ')}) — these were NOT searched.
+          </div>
+        )}
+        {/* Honest partial-scan reporting: never claim a full search that was
+            cancelled, stopped at a resource limit, or skipped locations. */}
+        {collection.searchComplete === false && (
+          <div className="results-subnote">
+            {collection.searchCancelled
+              ? 'Search cancelled — results are partial.'
+              : collection.searchTruncated
+                ? 'Search incomplete — a resource limit was reached before every location could be scanned.'
+                : collection.inaccessibleCount && collection.inaccessibleCount > 0
+                  ? `Search incomplete — ${collection.inaccessibleCount} location${collection.inaccessibleCount === 1 ? '' : 's'} could not be scanned.`
+                  : 'Search incomplete — some locations could not be scanned.'}
+          </div>
+        )}
         <div className="results-actions">
           <button className="btn secondary" title="Return to previous folder" onClick={() => searchResultsController.close()}>
             <BackIcon size={13} />
@@ -377,22 +468,13 @@ export function AgentResultsView(): React.JSX.Element {
         )}
 
         {menu && (
-          <div className="context-menu" style={{ left: menu.x, top: menu.y }}>
-            {menuItems.map((item) => (
-              <div key={item.id}>
-                {item.separatorBefore && <div className="context-menu-separator" />}
-                <div
-                  className={`context-menu-item${item.enabled ? '' : ' disabled'}${item.danger ? ' danger' : ''}`}
-                  onClick={() => {
-                    if (item.enabled) runMenuAction(item.id);
-                  }}
-                >
-                  <span>{item.label}</span>
-                  {item.shortcut && <span className="context-menu-shortcut">{item.shortcut}</span>}
-                </div>
-              </div>
-            ))}
-          </div>
+          <ContextMenu
+            x={menu.x}
+            y={menu.y}
+            items={menuItems}
+            onAction={(id) => runMenuAction(id)}
+            onClose={() => setMenu(null)}
+          />
         )}
       </div>
 

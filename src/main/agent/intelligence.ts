@@ -10,7 +10,7 @@ import type {
   FolderStats
 } from '../../shared/agentTypes';
 import { analyzeDirectory } from '../analytics';
-import { SKIP_DIR_NAMES, walkTree, type WalkSummary } from '../traversal';
+import { SKIP_DIR_NAMES, isLegacyJunctionAlias, walkTree, type WalkSummary } from '../traversal';
 
 // ---------------------------------------------------------------------------
 // Filesystem intelligence: typed, reusable computations consumed by the agent,
@@ -170,8 +170,11 @@ export async function emptyFolders(dir: string): Promise<FileEntry[]> {
     } catch {
       realDir = d;
     }
+    // Legacy junction alias (eg C:\Documents and Settings → C:\Users): its
+    // canonical location is walked through the real path; following the alias
+    // first poisons the visited set so the canonical dir is never descended.
+    if (isLegacyJunctionAlias(d, realDir)) return;
     if (walkedDirs.has(realDir)) return;
-    walkedDirs.add(realDir);
 
     let names: string[];
     try {
@@ -179,6 +182,9 @@ export async function emptyFolders(dir: string): Promise<FileEntry[]> {
     } catch {
       return;
     }
+    // Mark walked only after a successful readdir so an unreadable dir never
+    // poisons the set for its canonical path.
+    walkedDirs.add(realDir);
     if (names.length === 0) {
       const st = await fsp.stat(d).catch(() => null);
       if (st) {

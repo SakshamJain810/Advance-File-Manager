@@ -92,6 +92,48 @@ describe('buildResultCollection', () => {
     expect(col!.entries[0].path).toBe('C:\\Test\\a.zip');
   });
 
+  it('builds a This-PC collection from search_pc with drives searched', () => {
+    const a = fileEntry('a.pdf', 'C:\\a.pdf', 100);
+    const b = fileEntry('b.pdf', 'D:\\b.pdf', 200);
+    const col = buildResultCollection(
+      responseWith([
+        step('search_pc', 'Search all drives', { matches: [a, b], drivesSearched: ['C:', 'D:'], skippedDrives: [], totalFound: 2 }, 40)
+      ]),
+      request
+    );
+    expect(col).not.toBeNull();
+    expect(col!.scopeType).toBe('this_pc');
+    expect(col!.scope).toBe('This PC');
+    expect(col!.searchedDrives).toEqual(['C:', 'D:']);
+    expect(col!.entries).toHaveLength(2);
+  });
+
+  it('reports skipped drives on whole-PC scans', () => {
+    const col = buildResultCollection(
+      responseWith([
+        step('search_pc', 'Search all drives', { matches: [], drivesSearched: ['C:'], skippedDrives: ['E:'], totalFound: 0 })
+      ]),
+      request
+    );
+    expect(col!.scope).toBe('This PC');
+    expect(col!.searchedDrives).toEqual(['C:']);
+    expect(col!.skippedDrives).toEqual(['E:']);
+  });
+
+  it('builds a duplicates collection from find_duplicates_pc', () => {
+    const g1Files = [fileEntry('a.zip', 'C:\\a.zip', 100), fileEntry('a-copy.zip', 'D:\\a-copy.zip', 100)];
+    const col = buildResultCollection(
+      responseWith([
+        step('find_duplicates_pc', 'Scan all drives for duplicates', { groups: [{ size: 100, hash: 'abc', files: g1Files, totalSize: 200 }], drivesSearched: ['C:', 'D:'], skippedDrives: [] })
+      ]),
+      request
+    );
+    expect(col!.resultType).toBe('duplicates');
+    expect(col!.duplicateGroups).toHaveLength(1);
+    expect(col!.scope).toBe('This PC');
+    expect(col!.searchedDrives).toEqual(['C:', 'D:']);
+  });
+
   it('builds a folder result collection from find_empty_folders', () => {
     const empty1 = dirEntry('empty1', 'C:\\Test\\empty1');
     const col = buildResultCollection(

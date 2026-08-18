@@ -1,5 +1,6 @@
 node_modules/
 dist/
+release/
 *.tsbuildinfo
 out/
 *.log
@@ -9,3 +10,8 @@ out/
 
 # Design reference screenshots (not part of the codebase)
 ChatGPT Image *.png
+
+# Dev / probe / debug scripts (not part of the shipped app)
+scripts/probe-*
+scripts/stat-checks.cjs
+scripts/count-entries.cjs

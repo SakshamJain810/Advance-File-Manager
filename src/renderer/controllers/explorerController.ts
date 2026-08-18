@@ -2,10 +2,21 @@ import { useExplorerStore } from '../store/explorerStore';
 import { filesystemService } from '../services/filesystemService';
 import { eventBus } from '../core/eventBus';
 import { useSettingsStore, DEFAULT_SETTINGS } from '../store/settingsStore';
+import { useViewStore } from '../store/viewStore';
 import { useFavoritesStore } from '../store/favoritesStore';
+import { usePasteConflictStore } from '../store/pasteConflictStore';
+import { useNewFileStore } from '../store/newFileStore';
+import { useToastStore } from '../store/toastStore';
+import type { ConflictStrategy, FileEntry } from '../../shared/types';
 
 export type DragPayload = { kind: 'afm-paths'; paths: string[] };
 export const AFM_DND_MIME = 'application/x-afm-paths';
+
+function parentOf(p: string): string | null {
+  const trimmed = p.replace(/[\\/]+$/, '');
+  const idx = trimmed.search(/[\\/][^\\/]*$/);
+  return idx > 0 ? trimmed.slice(0, idx) : null;
+}
 
 function fail(operation: string, error: string | undefined): void {
   const message = error ?? 'Unknown error.';
@@ -47,6 +58,8 @@ export const explorerController = {
     ]);
     const settings = settingsRes.ok && settingsRes.data ? settingsRes.data : DEFAULT_SETTINGS;
     useSettingsStore.getState().set(settings);
+    // Extension preference is shared with the display-level view store.
+    useViewStore.getState().setShowExtensions(settings.showFileExtensions);
     if (favRes.ok && favRes.data) {
       useFavoritesStore.getState().setFavorites(favRes.data);
     }
@@ -222,41 +235,36 @@ export const explorerController = {
     eventBus.emit('ClipboardUpdated', { operation: 'cut', paths: tab.selectedPaths });
   },
 
-  async paste(destinationDir?: string): Promise<void> {
-    const store = useExplorerStore.getState();
-    const tab = store.tabs.find((t) => t.id === store.activeTabId);
-    if (!tab) return;
-    const dest = destinationDir ?? tab.currentDir;
-    const { clipboardOperation, clipboardPaths } = store;
-    if (!dest || clipboardOperation === null || clipboardPaths.length === 0) return;
-
-    if (clipboardOperation === 'copy') {
-      const res = await filesystemService.copyEntries(clipboardPaths, dest);
-      if (!res.ok || !res.data) {
-        fail('Paste', res.error);
-        return;
-      }
-      eventBus.emit('FilesCopied', { paths: clipboardPaths, destinationDir: dest });
-      eventBus.emit('FilesPasted', { paths: res.data.pasted, destinationDir: dest });
-      await this.refresh(res.data.pasted);
-      if (dest !== tab.currentDir) {
-        // destination may itself be visible elsewhere; keep it simple
-      }
-    } else {
-      const res = await filesystemService.moveEntries(clipboardPaths, dest);
-      if (!res.ok || !res.data) {
-        fail('Paste', res.error);
-        return;
-      }
-      store.clearClipboard();
-      eventBus.emit('ClipboardUpdated', { operation: null, paths: [] });
-      eventBus.emit('FilesMoved', { paths: clipboardPaths, destinationDir: dest });
-      eventBus.emit('FilesPasted', { paths: res.data.pasted, destinationDir: dest });
-      await this.refresh(res.data.pasted);
+  // ---------- Phase 4: Open ----------
+  /** Unified open: folders navigate inside AFM-X, files open with the OS. */
+  async openEntry(entry: FileEntry): Promise<void> {
+    if (entry.kind === 'directory') {
+      await this.openDirectory(entry.path);
+      return;
+    }
+    const res = await filesystemService.openPath(entry.path);
+    if (!res.ok) {
+      fail('Open', res.error);
+      useToastStore.getState().push('error', 'Could not open file', res.error, 4000);
     }
   },
 
-  // ---------- Operations ----------
+  async openWith(path: string): Promise<void> {
+    const res = await filesystemService.openWith(path);
+    if (!res.ok) {
+      useToastStore.getState().push('error', 'Open With', res.error ?? 'Windows could not open the Open With dialog.', 4000);
+    }
+  },
+
+  /** Navigate to the parent directory and select the item. */
+  async openLocation(path: string): Promise<void> {
+    const parent = path.replace(/[\\/][^\\/]*$/, '');
+    if (!parent || parent === path) return;
+    await this.openDirectory(parent);
+    useExplorerStore.getState().setActiveSelection([path]);
+  },
+
+  // ---------- Phase 4: Delete → Recycle Bin (safe default) ----------
   async deleteSelection(pathsOverride?: string[]): Promise<void> {
     const s = useExplorerStore.getState();
     const tab = s.tabs.find((t) => t.id === s.activeTabId);
@@ -266,8 +274,35 @@ export const explorerController = {
     const confirmDelete = useSettingsStore.getState().settings?.confirmDelete ?? true;
     if (confirmDelete) {
       const noun = paths.length === 1 ? '1 item' : `${paths.length} items`;
-      if (!window.confirm(`Permanently delete ${noun}?`)) return;
+      if (!window.confirm(`Move ${noun} to the Recycle Bin?`)) return;
     }
+    const res = await filesystemService.trashEntries(paths);
+    if (!res.ok) {
+      fail('Delete', res.error);
+      return;
+    }
+    const moved = res.data?.moved ?? [];
+    const failed = res.data?.failed ?? [];
+    if (failed.length > 0) {
+      const detail = failed.map((f) => `${f.path.split(/[\\/]/).pop()}: ${f.error}`).join(' · ');
+      useToastStore.getState().push('error', `${failed.length} item(s) could not be moved to the Recycle Bin`, detail, 5000);
+    }
+    if (moved.length > 0) {
+      eventBus.emit('FilesDeleted', { paths: moved });
+      useExplorerStore.getState().setActiveSelection([]);
+      await this.refresh();
+    }
+  },
+
+  /** Explicit permanent deletion — high-risk, extra confirmation. */
+  async deletePermanently(pathsOverride?: string[]): Promise<void> {
+    const s = useExplorerStore.getState();
+    const tab = s.tabs.find((t) => t.id === s.activeTabId);
+    if (!tab) return;
+    const paths = pathsOverride ?? tab.selectedPaths;
+    if (paths.length === 0) return;
+    const noun = paths.length === 1 ? '1 item' : `${paths.length} items`;
+    if (!window.confirm(`PERMANENTLY delete ${noun}?\n\nThis skips the Recycle Bin and cannot be undone.`)) return;
     const res = await filesystemService.deleteEntries(paths);
     if (!res.ok) {
       fail('Delete', res.error);
@@ -276,6 +311,202 @@ export const explorerController = {
     eventBus.emit('FilesDeleted', { paths });
     useExplorerStore.getState().setActiveSelection([]);
     await this.refresh();
+  },
+
+  // ---------- Phase 4: Compress / Extract ----------
+  async compressSelection(pathsOverride?: string[]): Promise<void> {
+    const s = useExplorerStore.getState();
+    const tab = s.tabs.find((t) => t.id === s.activeTabId);
+    const paths = pathsOverride ?? tab?.selectedPaths ?? [];
+    const dir = pathsOverride ? parentOf(paths[0]) ?? tab?.currentDir : tab?.currentDir;
+    if (!paths.length || !dir) return;
+    const stem = paths.length === 1
+      ? paths[0].split(/[\\/]/).pop()!.replace(/\.[^.]+$/, '')
+      : 'Archive';
+    // Find a free destination name (the ZIP tool never overwrites silently).
+    for (let i = 0; i < 1000; i += 1) {
+      const name = i === 0 ? `${stem}.zip` : `${stem} (${i}).zip`;
+      const res = await filesystemService.compressZip(paths, `${dir}\\${name}`);
+      if (res.ok) {
+        eventBus.emit('FilesCopied', { paths, destinationDir: dir });
+        useToastStore.getState().push('success', 'Compressed', name, 3200);
+        await this.refresh([`${dir}\\${name}`]);
+        return;
+      }
+      if (res.error && !/already exists/i.test(res.error)) {
+        fail('Compress', res.error);
+        return;
+      }
+    }
+    useToastStore.getState().push('error', 'Compress', 'Could not find a free archive name.', 4000);
+  },
+
+  async extractZipEntry(zipPath: string, destDir?: string): Promise<void> {
+    const s = useExplorerStore.getState();
+    const tab = s.tabs.find((t) => t.id === s.activeTabId);
+    const dir = destDir ?? tab?.currentDir;
+    if (!dir) return;
+    const res = await filesystemService.extractZip(zipPath, dir);
+    if (!res.ok || !res.data) {
+      fail('Extract', res.error);
+      return;
+    }
+    const { extracted, skipped } = res.data;
+    const note = skipped.length > 0 ? ` · ${skipped.length} skipped (${skipped.slice(0, 2).join('; ')})` : '';
+    useToastStore.getState().push(extracted > 0 ? 'success' : 'info', `Extracted ${extracted} item(s)`, note || 'Done.', 4000);
+    await this.refresh();
+  },
+
+  async extractZipToFolder(zipPath: string, baseDir?: string): Promise<void> {
+    const s = useExplorerStore.getState();
+    const tab = s.tabs.find((t) => t.id === s.activeTabId);
+    const dir = baseDir ?? tab?.currentDir;
+    if (!dir) return;
+    const stem = zipPath.split(/[\\/]/).pop()!.replace(/\.zip$/i, '');
+    const dest = `${dir}\\${stem}`;
+    const created = await filesystemService.createFolder(dir, stem);
+    if (!created.ok) {
+      fail('Extract', created.error);
+      return;
+    }
+    await this.extractZipEntry(zipPath, dest);
+  },
+
+  // ---------- Phase 4: Shortcut / New folder / Properties ----------
+  async createShortcutForSelection(destDir?: string, targetOverride?: string): Promise<void> {
+    const s = useExplorerStore.getState();
+    const tab = s.tabs.find((t) => t.id === s.activeTabId);
+    const target = targetOverride ?? tab?.selectedPaths[0];
+    if (!target) return;
+    const dir = destDir ?? (targetOverride ? parentOf(target) ?? tab?.currentDir : tab?.currentDir);
+    if (!dir) return;
+    const name = target.split(/[\\/]/).pop() ?? 'Shortcut';
+    const res = await filesystemService.createShortcut(target, dir, name);
+    if (!res.ok || !res.data) {
+      fail('Create Shortcut', res.error);
+      return;
+    }
+    useToastStore.getState().push('success', 'Shortcut created', res.data.created, 3200);
+    if (dir === tab?.currentDir) await this.refresh([res.data.created]);
+  },
+
+  async newFolder(): Promise<void> {
+    const dir = activeCurrentDir();
+    if (!dir) return;
+    const res = await filesystemService.createFolder(dir, 'New Folder');
+    if (!res.ok || !res.data) {
+      fail('Create Folder', res.error);
+      return;
+    }
+    await this.refresh([res.data]);
+    this.beginRename(res.data);
+  },
+
+  /** Open the New File modal for the current folder (name is asked first). */
+  openNewFile(): void {
+    const dir = activeCurrentDir();
+    if (!dir) return;
+    useNewFileStore.getState().open(dir);
+  },
+
+  /**
+   * Create an empty file in `dir` through the main-process filesystem layer.
+   * The renderer never touches fs directly; `dir` is the active Explorer
+   * folder and `name` is validated in main (invalid chars, reserved names,
+   * traversal). On success the directory is refreshed and the new file is
+   * selected. Returns the service result so the modal can show honest errors.
+   */
+  async createNewFile(dir: string, name: string): Promise<{ ok: boolean; error?: string }> {
+    const res = await filesystemService.createFile(dir, name);
+    if (!res.ok || !res.data) return { ok: false, error: res.error ?? 'Could not create the file.' };
+    await this.refresh([res.data]);
+    eventBus.emit('FilesCopied', { paths: [res.data], destinationDir: dir });
+    return { ok: true };
+  },
+
+  /** Copy one relative path per selected item (computed in main, validated). */
+  async copyRelativePaths(): Promise<void> {
+    const s = useExplorerStore.getState();
+    const tab = s.tabs.find((t) => t.id === s.activeTabId);
+    const dir = tab?.currentDir;
+    const paths = tab?.selectedPaths ?? [];
+    if (!dir || paths.length === 0) return;
+    const res = await filesystemService.copyRelativePaths(dir, paths);
+    if (!res.ok) {
+      fail('Copy Relative Path', res.error);
+      return;
+    }
+    useToastStore.getState().push('success', `Copied ${paths.length} relative path${paths.length === 1 ? '' : 's'}`, undefined, 2600);
+  },
+
+  // ---------- Phase 4: Paste with conflict resolution ----------
+  async paste(destinationDir?: string): Promise<void> {
+    const store = useExplorerStore.getState();
+    const tab = store.tabs.find((t) => t.id === store.activeTabId);
+    if (!tab) return;
+    const dest = destinationDir ?? tab.currentDir;
+    const { clipboardOperation, clipboardPaths } = store;
+    if (!dest || clipboardOperation === null || clipboardPaths.length === 0) return;
+
+    const report = await filesystemService.checkPasteConflicts(clipboardPaths, dest);
+    if (!report.ok || !report.data) {
+      fail('Paste', report.error);
+      return;
+    }
+    if (report.data.conflicts.length === 0) {
+      await this.performPaste(clipboardOperation, clipboardPaths, dest, 'keep-both');
+      return;
+    }
+    // Pending conflict resolution — a modal offers Replace / Skip / Keep Both / Cancel.
+    usePasteConflictStore.getState().request({
+      operation: clipboardOperation,
+      conflicts: report.data.conflicts,
+      noops: report.data.noops,
+      destDir: dest,
+      sources: clipboardPaths
+    });
+  },
+
+  /** Called by the conflict modal once the user picked a strategy. */
+  async completePaste(strategy: ConflictStrategy): Promise<void> {
+    const st = usePasteConflictStore.getState();
+    const { operation, sources, destDir } = st;
+    usePasteConflictStore.getState().clear();
+    await this.performPaste(operation, sources, destDir, strategy);
+  },
+
+  async performPaste(
+    operation: 'copy' | 'cut',
+    sources: string[],
+    dest: string,
+    strategy: ConflictStrategy
+  ): Promise<void> {
+    const store = useExplorerStore.getState();
+    const tab = store.tabs.find((t) => t.id === store.activeTabId);
+    if (operation === 'copy') {
+      const res = await filesystemService.copyEntriesWithStrategy(sources, dest, strategy);
+      if (!res.ok || !res.data) {
+        fail('Paste', res.error);
+        return;
+      }
+      eventBus.emit('FilesCopied', { paths: sources, destinationDir: dest });
+      eventBus.emit('FilesPasted', { paths: res.data.pasted, destinationDir: dest });
+      await this.refresh(res.data.pasted);
+      if (tab && dest !== tab.currentDir) {
+        // destination may itself be visible elsewhere; keep it simple
+      }
+    } else {
+      const res = await filesystemService.moveEntriesWithStrategy(sources, dest, strategy);
+      if (!res.ok || !res.data) {
+        fail('Paste', res.error);
+        return;
+      }
+      store.clearClipboard();
+      eventBus.emit('ClipboardUpdated', { operation: null, paths: [] });
+      eventBus.emit('FilesMoved', { paths: sources, destinationDir: dest });
+      eventBus.emit('FilesPasted', { paths: res.data.pasted, destinationDir: dest });
+      await this.refresh(res.data.pasted);
+    }
   },
 
   async duplicateSelection(): Promise<void> {

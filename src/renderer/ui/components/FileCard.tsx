@@ -1,11 +1,35 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FileEntry } from '../../../shared/types';
 import { explorerController } from '../../controllers/explorerController';
 import { useExplorerStore } from '../../store/explorerStore';
 import { useFavoritesStore } from '../../store/favoritesStore';
+import { useViewStore } from '../../store/viewStore';
+import { filesystemService } from '../../services/filesystemService';
+import { displayName } from '../entryDisplay';
 import { FileEntryIcon, StarIcon } from './icons';
 import { semClass } from './tokens';
 import { formatBytesShort } from './StorageBar';
+import { RASTER_IMAGE_EXTS } from '../../../shared/fileCategories';
+
+/** Real image thumbnail, loaded async so rendering never blocks on I/O. */
+function useThumbnail(entry: FileEntry): string | null {
+  const [thumb, setThumb] = useState<string | null>(null);
+  useEffect(() => {
+    if (entry.kind !== 'file') return;
+    const dot = entry.name.lastIndexOf('.');
+    const ext = dot > 0 ? entry.name.slice(dot + 1).toLowerCase() : '';
+    if (!RASTER_IMAGE_EXTS.includes(ext)) return;
+    let cancelled = false;
+    void filesystemService.getThumbnail(entry.path).then((res) => {
+      if (cancelled) return;
+      if (res.ok && res.data) setThumb(res.data.dataUrl);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [entry.kind, entry.name, entry.path]);
+  return thumb;
+}
 
 function fileTypeLabel(entry: FileEntry): string {
   if (entry.kind === 'directory') return 'Folder';
@@ -38,6 +62,7 @@ export function FileCard(p: FileCardProps): React.JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null);
   const tab = useExplorerStore((s) => s.tabs.find((t) => t.id === s.activeTabId));
   const isFavorite = useFavoritesStore((s) => s.favorites.includes(entry.path));
+  const showExtensions = useViewStore((s) => s.showExtensions);
 
   useEffect(() => {
     if (renaming && inputRef.current) {
@@ -85,6 +110,8 @@ export function FileCard(p: FileCardProps): React.JSX.Element {
     void explorerController.dropMove(paths, entry.path);
   };
 
+  const thumb = useThumbnail(entry);
+
   const className = [
     'file-card',
     selected ? 'selected' : '',
@@ -106,7 +133,8 @@ export function FileCard(p: FileCardProps): React.JSX.Element {
       onDrop={entry.kind === 'directory' ? handleDrop : undefined}
       onClick={p.onSelect}
       onDoubleClick={() => {
-        if (entry.kind === 'directory') p.onOpen();
+        // Files open with the OS default application; folders navigate inside AFM-X.
+        p.onOpen();
       }}
       onContextMenu={p.onContextMenu}
       onKeyDown={(e) => {
@@ -122,8 +150,13 @@ export function FileCard(p: FileCardProps): React.JSX.Element {
       aria-selected={selected}
     >
       <div className={`file-card-icon ${semClass(entry.kind === 'directory' ? 'folder' : 'file')}`}>
-        <FileEntryIcon entry={entry} size={30} />
+        {thumb ? (
+          <img className="file-card-thumb" src={thumb} alt={entry.name} draggable={false} />
+        ) : (
+          <FileEntryIcon entry={entry} size={34} />
+        )}
         {isFavorite && <span className="file-card-fav"><StarIcon filled size={11} /></span>}
+        {entry.locked && <span className="vault-lock-badge" title="Locked in the Secure Vault">🔒</span>}
       </div>
       <div className="file-card-info">
         {renaming ? (
@@ -139,9 +172,10 @@ export function FileCard(p: FileCardProps): React.JSX.Element {
             }}
           />
         ) : (
-          <div className="file-card-name" title={entry.name}>{entry.name}</div>
+          <div className="file-card-name" title={entry.name}>{displayName(entry, showExtensions)}</div>
         )}
         <div className="file-card-type">{fileTypeLabel(entry)}</div>
+        {entry.note && <div className="file-card-note" title={entry.note}>{entry.note}</div>}
       </div>
       <div className="file-card-meta">
         <span>{entry.kind === 'file' ? formatBytesShort(entry.size) : '—'}</span>
@@ -159,6 +193,19 @@ export function FileCard(p: FileCardProps): React.JSX.Element {
           ⧉
         </button>
       )}
+      <button
+        className="mini-btn card-menu-btn"
+        title="More actions"
+        aria-label={`More actions for ${entry.name}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          // Opens the SAME shared ContextMenu at this card's position — no
+          // second context-menu implementation.
+          p.onContextMenu(e);
+        }}
+      >
+        ⋯
+      </button>
     </div>
   );
 }

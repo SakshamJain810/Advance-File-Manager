@@ -17,4 +17,6 @@ export interface AfmEvents {
   FavoritesChanged: { favorites: string[] };
   SettingsChanged: Record<string, never>;
   DirectoryChangedExternally: { path: string };
+  /** Vault lock/unlock changed — refresh listings and locked badges. */
+  VaultChanged: Record<string, never>;
 }

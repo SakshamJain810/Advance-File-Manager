@@ -99,6 +99,7 @@ export const searchResultsController = {
   },
 
   // ---------- Safe file operations (existing pipeline) ----------
+  /** DELETE — safe default: move to the Windows Recycle Bin (reversible). */
   async deleteSelection(): Promise<void> {
     const s = useSearchResultsStore.getState();
     const paths = s.selectedPaths;
@@ -106,8 +107,35 @@ export const searchResultsController = {
     const confirmDelete = useSettingsStore.getState().settings?.confirmDelete ?? true;
     if (confirmDelete) {
       const noun = paths.length === 1 ? '1 item' : `${paths.length} items`;
-      if (!window.confirm(`Permanently delete ${noun}?`)) return;
+      if (!window.confirm(`Move ${noun} to the Recycle Bin?`)) return;
     }
+    const res = await filesystemService.trashEntries(paths);
+    if (!res.ok) {
+      useToastStore.getState().push('error', 'Delete failed', res.error);
+      return;
+    }
+    const moved = res.data?.moved ?? [];
+    if (moved.length > 0) {
+      eventBus.emit('FilesDeleted', { paths: moved });
+      s.removePaths(moved);
+    }
+    const failed = res.data?.failed ?? [];
+    if (failed.length > 0) {
+      useToastStore.getState().push(
+        'error',
+        `${failed.length} item(s) could not be moved to the Recycle Bin`,
+        failed[0].error
+      );
+    }
+  },
+
+  /** PERMANENT DELETE — explicit high-risk path, extra confirmation. */
+  async deletePermanentlySelection(): Promise<void> {
+    const s = useSearchResultsStore.getState();
+    const paths = s.selectedPaths;
+    if (paths.length === 0) return;
+    const noun = paths.length === 1 ? '1 item' : `${paths.length} items`;
+    if (!window.confirm(`PERMANENTLY delete ${noun}?\n\nThis skips the Recycle Bin and cannot be undone.`)) return;
     const res = await filesystemService.deleteEntries(paths);
     if (!res.ok) {
       useToastStore.getState().push('error', 'Delete failed', res.error);

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { explorerController } from '../../controllers/explorerController';
 import { useNavigationStore } from '../../store/navigationStore';
 import { useExplorerStore } from '../../store/explorerStore';
@@ -37,6 +37,19 @@ export function TopBar(): React.JSX.Element {
   const resultsCollection = useSearchResultsStore((s) => s.collection);
 
   const isExplorer = route === 'explorer' || route === 'thispc';
+
+  // Ctrl+K focuses the global search from anywhere (standard file-manager parity).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   function runGlobalSearch(): void {
     const q = searchText.trim();
@@ -103,7 +116,7 @@ export function TopBar(): React.JSX.Element {
           <input
             ref={searchRef}
             className="global-search-input"
-            placeholder="Search files…"
+            placeholder="Search files, folders, content…"
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
             onKeyDown={(e) => {
@@ -112,6 +125,7 @@ export function TopBar(): React.JSX.Element {
             }}
             aria-label="Global file search"
           />
+          <kbd className="search-hint">Ctrl+K</kbd>
         </div>
         <button
           className={`icon-btn ai-search-btn${route === 'search' ? ' active' : ''}`}

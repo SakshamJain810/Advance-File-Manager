@@ -5,6 +5,7 @@ import {
   type AgentResponse,
   type AgentResultCollection,
   type AgentResultType,
+  type DriveInfo,
   type DuplicateGroup,
   type ToolResult
 } from '../../shared/agentTypes';
@@ -26,14 +27,30 @@ const SEARCH_TOOL_KINDS: { tool: string; type: AgentResultType; pick: (data: unk
   { tool: 'search_by_extension', type: 'files', pick: pickMatches },
   { tool: 'search_by_size', type: 'files', pick: pickMatches },
   { tool: 'search_by_date', type: 'files', pick: pickMatches },
+  { tool: 'search_pc', type: 'files', pick: pickMatches },
+  { tool: 'search_content', type: 'files', pick: pickMatches },
   { tool: 'find_large_files', type: 'files', pick: pickFiles },
   { tool: 'find_old_files', type: 'files', pick: pickFiles },
   { tool: 'get_recent_files', type: 'files', pick: pickFiles },
   { tool: 'find_empty_folders', type: 'folders', pick: pickFolders },
+  { tool: 'find_empty_folders_pc', type: 'folders', pick: pickFolders },
   { tool: 'find_largest_folders', type: 'folders', pick: pickFolders },
+  { tool: 'find_largest_folders_pc', type: 'folders', pick: pickFolders },
   { tool: 'find_duplicates', type: 'duplicates', pick: () => null },
-  { tool: 'find_cleanup_candidates', type: 'mixed', pick: pickCandidates }
+  { tool: 'find_duplicates_pc', type: 'duplicates', pick: () => null },
+  { tool: 'find_cleanup_candidates', type: 'mixed', pick: pickCandidates },
+  { tool: 'find_cleanup_candidates_pc', type: 'mixed', pick: pickCandidates }
 ];
+
+/** Tools that aggregate across all accessible drives (report searched/skipped). */
+const WHOLE_PC_TOOLS: ReadonlySet<string> = new Set([
+  'search_pc',
+  'find_duplicates_pc',
+  'find_empty_folders_pc',
+  'find_largest_folders_pc',
+  'find_cleanup_candidates_pc',
+  'list_drives'
+]);
 
 function pickMatches(data: unknown): FileEntry[] | null {
   const d = data as { matches?: unknown } | null;
@@ -133,7 +150,32 @@ export function buildResultCollection(response: AgentResponse, request: AgentReq
     const data = result.data;
     const kind = SEARCH_TOOL_KINDS.find((k) => k.tool === step.tool);
 
-    if (step.tool === 'find_duplicates') {
+    // Whole-PC scans carry which drives were searched / skipped.
+    if (WHOLE_PC_TOOLS.has(step.tool)) {
+      const drivesSearched =
+        (data as { drivesSearched?: string[] } | null)?.drivesSearched ??
+        (data as { drives?: DriveInfo[] } | null)?.drives?.filter((d) => d.available).map((d) => d.label) ??
+        [];
+      const skippedDrives = (data as { skippedDrives?: string[] } | null)?.skippedDrives ?? [];
+      collection.scopeType = 'this_pc';
+      collection.searchedDrives = drivesSearched;
+      collection.skippedDrives = skippedDrives;
+      // The header renders "Scope: THIS PC" plus the real searched/skipped
+      // drive lists separately — never a misleading single-path fallback.
+      collection.scope = 'This PC';
+    }
+
+    // Honest completion state from the real tool result: a search that was
+    // cancelled, truncated or skipped inaccessible locations is NEVER reported
+    // as a complete scan. Only present when the tool actually reports it.
+    const d = data as { complete?: unknown; cancelled?: unknown; truncated?: unknown; inaccessibleCount?: unknown; totalFound?: unknown } | null;
+    if (d && typeof d.complete === 'boolean') collection.searchComplete = d.complete;
+    if (d && typeof d.cancelled === 'boolean') collection.searchCancelled = d.cancelled;
+    if (d && typeof d.truncated === 'boolean') collection.searchTruncated = d.truncated;
+    if (d && typeof d.inaccessibleCount === 'number') collection.inaccessibleCount = d.inaccessibleCount;
+    if (d && typeof d.totalFound === 'number') collection.totalMatches = d.totalFound;
+
+    if (step.tool === 'find_duplicates' || step.tool === 'find_duplicates_pc') {
       const groups = pickDuplicateGroups(data);
       if (groups && groups.length > 0) {
         collection.resultType = 'duplicates';
@@ -146,7 +188,7 @@ export function buildResultCollection(response: AgentResponse, request: AgentReq
       continue;
     }
 
-    if (step.tool === 'get_folder_stats' || step.tool === 'get_disk_usage') {
+    if (step.tool === 'get_folder_stats' || step.tool === 'get_disk_usage' || step.tool === 'list_drives') {
       const rows = analyticalRows(step.tool, data);
       if (rows) {
         collection.resultType = 'analytical';
@@ -225,6 +267,24 @@ function analyticalRows(tool: string, data: unknown): { label: string; value: st
       { label: 'Free', value: formatBytes(d.free ?? 0) },
       { label: 'Used %', value: `${d.percentUsed ?? 0}%` }
     ];
+  }
+  if (tool === 'list_drives') {
+    const d = data as { drives?: DriveInfo[] } | null;
+    if (!Array.isArray(d?.drives)) return null;
+    const available = d.drives.filter((x) => x.available);
+    const capacity = available.reduce((a, x) => a + (x.capacity ?? 0), 0);
+    const used = available.reduce((a, x) => a + (x.used ?? 0), 0);
+    const free = available.reduce((a, x) => a + (x.free ?? 0), 0);
+    const rows: { label: string; value: string }[] = [
+      { label: 'Drives', value: `${available.length} accessible` },
+      { label: 'Total capacity', value: formatBytes(capacity) },
+      { label: 'Used', value: formatBytes(used) },
+      { label: 'Free', value: formatBytes(free) }
+    ];
+    if (capacity > 0) {
+      rows.push({ label: 'Used %', value: `${Math.round((used / capacity) * 100)}%` });
+    }
+    return rows;
   }
   return null;
 }

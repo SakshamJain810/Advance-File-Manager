@@ -8,7 +8,9 @@ import {
   copyEntries,
   moveEntries,
   deleteEntries,
-  duplicateEntries
+  duplicateEntries,
+  checkPasteConflicts,
+  trashEntries
 } from '../src/main/fileOps';
 
 let tmp: string;
@@ -119,6 +121,14 @@ describe('renameEntry', () => {
     const res = await renameEntry(p('missing.txt'), 'x.txt');
     expect(res.ok).toBe(false);
     expect(res.error).toMatch(/does not exist/i);
+  });
+
+  it('refuses to rename protected system paths (case/separator variants)', async () => {
+    for (const path of ['C:\\Windows\\win.ini', 'c:\\windows\\system32\\x.dll', 'C:/Windows/foo', 'C:\\']) {
+      const res = await renameEntry(path, 'renamed');
+      expect(res.ok, `expected ${path} to be blocked`).toBe(false);
+      expect(res.error).toMatch(/BLOCKED|protected system location/i);
+    }
   });
 });
 
@@ -264,6 +274,16 @@ describe('moveEntries', () => {
     expect(res.ok).toBe(false);
     expect(res.error).toMatch(/no longer exists/i);
   });
+
+  it('refuses to move protected system paths (case/separator variants)', async () => {
+    const destDir = p('dest');
+    await fsp.mkdir(destDir);
+    for (const src of ['C:\\Windows\\win.ini', 'c:\\windows\\system32\\x.dll', 'C:/Program Files/foo']) {
+      const res = await moveEntries([src], destDir);
+      expect(res.ok, `expected ${src} to be blocked`).toBe(false);
+      expect(res.error).toMatch(/BLOCKED|protected system location/i);
+    }
+  });
 });
 
 describe('deleteEntries', () => {
@@ -284,6 +304,110 @@ describe('deleteEntries', () => {
   it('handles an empty list', async () => {
     const res = await deleteEntries([]);
     expect(res.ok).toBe(true);
+  });
+
+  it('refuses to delete protected system paths (drive roots, Windows dir)', async () => {
+    const res = await deleteEntries(['C:\\', 'C:\\Windows\\win.ini', 'C:\\Program Files\\x']);
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/BLOCKED|protected system location/i);
+  });
+
+  it('still deletes normal user files next to protected ones only if all safe', async () => {
+    // A protected path anywhere in the batch blocks the whole operation.
+    const res = await deleteEntries([p('a.txt'), 'C:\\Windows\\x']);
+    expect(res.ok).toBe(false);
+  });
+});
+
+describe('paste conflict handling (checkPasteConflicts)', () => {
+  it('reports conflicts for existing destination names', async () => {
+    await writeFile(p('a.txt'));
+    await writeFile(p('dest', 'a.txt'));
+    const res = await checkPasteConflicts([p('a.txt')], p('dest'));
+    expect(res.ok).toBe(true);
+    expect(res.data?.conflicts).toHaveLength(1);
+    expect(res.data?.conflicts[0].name).toBe('a.txt');
+  });
+
+  it('flags sources already in the destination as noops', async () => {
+    await writeFile(p('a.txt'));
+    const res = await checkPasteConflicts([p('a.txt')], tmp);
+    expect(res.ok).toBe(true);
+    expect(res.data?.conflicts).toHaveLength(0);
+    expect(res.data?.noops).toContain(p('a.txt'));
+  });
+
+  it('rejects a non-directory destination', async () => {
+    await writeFile(p('a.txt'));
+    await writeFile(p('notDir.txt'));
+    const res = await checkPasteConflicts([p('a.txt')], p('notDir.txt'));
+    expect(res.ok).toBe(false);
+  });
+});
+
+describe('conflict-aware copy/move strategies', () => {
+  it('copy with keep-both creates a uniquely named duplicate', async () => {
+    await writeFile(p('a.txt'), 'new');
+    await writeFile(p('dest', 'a.txt'), 'old');
+    const res = await copyEntries([p('a.txt')], p('dest'), 'keep-both');
+    expect(res.ok).toBe(true);
+    expect(res.data?.pasted).toEqual([p('dest', 'a - copy.txt')]);
+    expect(await fsp.readFile(p('dest', 'a.txt'), 'utf8')).toBe('old');
+  });
+
+  it('copy with replace overwrites the existing item', async () => {
+    await writeFile(p('a.txt'), 'new');
+    await writeFile(p('dest', 'a.txt'), 'old');
+    const res = await copyEntries([p('a.txt')], p('dest'), 'replace');
+    expect(res.ok).toBe(true);
+    expect(await fsp.readFile(p('dest', 'a.txt'), 'utf8')).toBe('new');
+  });
+
+  it('copy with skip leaves the existing item untouched', async () => {
+    await writeFile(p('a.txt'), 'new');
+    await writeFile(p('dest', 'a.txt'), 'old');
+    const res = await copyEntries([p('a.txt')], p('dest'), 'skip');
+    expect(res.ok).toBe(true);
+    expect(res.data?.pasted).toEqual([]);
+    expect(await fsp.readFile(p('dest', 'a.txt'), 'utf8')).toBe('old');
+  });
+
+  it('copy with cancel fails without touching the destination', async () => {
+    await writeFile(p('a.txt'), 'new');
+    await writeFile(p('dest', 'a.txt'), 'old');
+    const res = await copyEntries([p('a.txt')], p('dest'), 'cancel');
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/already contains/i);
+    expect(await fsp.readFile(p('dest', 'a.txt'), 'utf8')).toBe('old');
+  });
+
+  it('move with keep-both renames the source into the destination', async () => {
+    await writeFile(p('a.txt'), 'moving');
+    await writeFile(p('dest', 'a.txt'), 'existing');
+    const res = await moveEntries([p('a.txt')], p('dest'), 'keep-both');
+    expect(res.ok).toBe(true);
+    expect(res.data?.pasted).toEqual([p('dest', 'a - copy.txt')]);
+    await expect(fsp.access(p('a.txt'))).rejects.toThrow();
+  });
+});
+
+describe('trashEntries (Recycle Bin)', () => {
+  it('refuses protected system paths', async () => {
+    const res = await trashEntries(['C:\\', 'C:\\Windows\\win.ini']);
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/BLOCKED|protected system location/i);
+  });
+
+  it('reports per-path failures without crashing when Electron is unavailable', async () => {
+    // In a vitest environment there is no Electron shell API — the operation
+    // must degrade to a per-path failure report, never a throw.
+    const file = p('a.txt');
+    await writeFile(file);
+    const res = await trashEntries([file]);
+    expect(res.ok).toBe(true);
+    expect(res.data?.moved).toHaveLength(0);
+    expect(res.data?.failed).toHaveLength(1);
+    expect(res.data?.failed[0].path).toBe(file);
   });
 });
 

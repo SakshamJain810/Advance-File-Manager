@@ -1,16 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { explorerController } from '../controllers/explorerController';
+import { propertiesController } from '../controllers/propertiesController';
 import { useExplorerStore, type ExplorerTab } from '../store/explorerStore';
 import { useViewStore, type SortKey, type SortDir } from '../store/viewStore';
 import { buildContextMenu, type ContextMenuItem } from '../services/contextMenuService';
 import { filesystemService } from '../services/filesystemService';
 import { intelligenceController } from '../controllers/intelligenceController';
+import { shareSendToController } from '../controllers/shareSendToController';
+import { useVaultStore } from '../store/vaultStore';
+import { useVaultUiStore } from '../store/vaultUiStore';
 import type { FileEntry } from '../../shared/types';
 import { FileCard } from './components/FileCard';
 import { FileListItem } from './components/FileListItem';
+import { ContextMenu } from './components/ContextMenu';
 import { ExplorerToolbar } from './components/ExplorerToolbar';
 import { EmptyState } from './components/EmptyState';
 import { SelectionSummary } from './components/SelectionSummary';
+import { groupEntries } from './entryDisplay';
 import { FolderIcon, FileGenericIcon, SearchIcon } from './components/icons';
 
 function splitPath(dir: string): string[] {
@@ -41,9 +47,13 @@ function compareEntries(a: FileEntry, b: FileEntry, key: SortKey, dir: SortDir):
     case 'modified':
       cmp = a.modified - b.modified;
       break;
+    case 'created':
+      cmp = (a.created ?? 0) - (b.created ?? 0);
+      break;
   }
   return dir === 'asc' ? cmp : -cmp;
 }
+
 
 function TabBar(): React.JSX.Element {
   const tabs = useExplorerStore((s) => s.tabs);
@@ -106,6 +116,7 @@ export function ExplorerView(): React.JSX.Element {
   const filter = useViewStore((s) => s.filter);
 
   const [menu, setMenu] = useState<{ x: number; y: number; target: FileEntry | null } | null>(null);
+  const groupBy = useViewStore((s) => s.groupBy);
   const [dropTargetPath, setDropTargetPath] = useState<string | null>(null);
   const [dragSourcePaths, setDragSourcePaths] = useState<string[] | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -117,23 +128,11 @@ export function ExplorerView(): React.JSX.Element {
 
   const closeMenu = useCallback(() => setMenu(null), []);
 
-  useEffect(() => {
-    if (!menu) return;
-    const onDown = (e: MouseEvent) => {
-      if (!(e.target as HTMLElement).closest('.context-menu')) closeMenu();
-    };
-    window.addEventListener('mousedown', onDown);
-    window.addEventListener('blur', closeMenu);
-    return () => {
-      window.removeEventListener('mousedown', onDown);
-      window.removeEventListener('blur', closeMenu);
-    };
-  }, [menu, closeMenu]);
-
   // Directory watcher + suggestion scan on directory change.
+  const dir = tab?.currentDir;
+  const tabId = tab?.id;
   useEffect(() => {
-    if (!tab) return;
-    const dir = tab.currentDir;
+    if (!dir) return;
     void filesystemService.watchDirectory(dir);
     const off = filesystemService.onDirectoryChanged(({ path }) => {
       if (path === dir) {
@@ -145,7 +144,7 @@ export function ExplorerView(): React.JSX.Element {
       off();
       void filesystemService.unwatchDirectory(dir);
     };
-  }, [tab?.currentDir, tab?.id]);
+  }, [dir, tabId]);
 
   // Track drags and hand over to the OS on window exit.
   useEffect(() => {
@@ -216,7 +215,16 @@ export function ExplorerView(): React.JSX.Element {
           return;
         case 't':
           e.preventDefault();
-          explorerController.openNewTab();
+          if (e.shiftKey) {
+            // Reopen the most recently closed tab (Windows Ctrl+Shift+T parity).
+            const id = useExplorerStore.getState().reopenClosedTab();
+            if (id) {
+              const t = useExplorerStore.getState().tabs.find((x) => x.id === id);
+              if (t) void explorerController.openDirectory(t.currentDir);
+            }
+          } else {
+            explorerController.openNewTab();
+          }
           return;
         case 'w':
           e.preventDefault();
@@ -226,13 +234,48 @@ export function ExplorerView(): React.JSX.Element {
           e.preventDefault();
           explorerController.duplicateActiveTab();
           return;
+        case 'n':
+          if (e.shiftKey) {
+            e.preventDefault();
+            void explorerController.newFolder();
+            return;
+          }
+          e.preventDefault();
+          explorerController.openNewFile();
+          return;
         default:
           return;
       }
       e.preventDefault();
       return;
     }
+    if (e.altKey) {
+      switch (e.key) {
+        case 'ArrowLeft':
+          e.preventDefault();
+          void explorerController.goBack();
+          return;
+        case 'ArrowRight':
+          e.preventDefault();
+          void explorerController.goForward();
+          return;
+        case 'ArrowUp':
+          e.preventDefault();
+          void explorerController.goUp();
+          return;
+        default:
+          return;
+      }
+    }
     switch (e.key) {
+      case 'Enter': {
+        const first = entries.find((en) => en.path === selectedPaths[0]);
+        if (first) {
+          e.preventDefault();
+          void explorerController.openEntry(first);
+        }
+        break;
+      }
       case 'F2': {
         const first = selectedPaths[0];
         if (first) {
@@ -277,22 +320,34 @@ export function ExplorerView(): React.JSX.Element {
     setMenu({ x: e.clientX, y: e.clientY, target: entry });
   };
 
+  const selectedEntries = entries.filter((e) => selectedPaths.includes(e.path));
   const menuItems: ContextMenuItem[] = menu
     ? buildContextMenu({
         hasSelection: selectedPaths.length > 0,
         hasClipboard: clipboardPaths.length > 0,
-        targetIsDirectory: menu.target?.kind === 'directory'
+        targetIsDirectory: menu.target?.kind === 'directory',
+        singleTarget: selectedPaths.length === 1 && menu.target !== null,
+        targetIsZip: menu.target?.kind === 'file' && /\.[zZ][iI][pP]$/.test(menu.target.name),
+        hasLocked: selectedEntries.some((e) => e.locked === true),
+        hasUnlocked: selectedEntries.some((e) => e.locked !== true)
       })
     : [];
 
   const runMenuAction = (id: ContextMenuItem['id']) => {
     closeMenu();
+    const target = menu?.target;
     switch (id) {
       case 'open':
-        if (menu?.target?.kind === 'directory') void explorerController.openDirectory(menu.target.path);
+        if (target) void explorerController.openEntry(target);
         break;
       case 'openInNewTab':
-        if (menu?.target?.kind === 'directory') void explorerController.openInNewTab(menu.target.path);
+        if (target?.kind === 'directory') void explorerController.openInNewTab(target.path);
+        break;
+      case 'openWith':
+        if (target) void explorerController.openWith(target.path);
+        break;
+      case 'openLocation':
+        if (target) void explorerController.openLocation(target.path);
         break;
       case 'rename': {
         const first = selectedPaths[0];
@@ -306,13 +361,80 @@ export function ExplorerView(): React.JSX.Element {
         explorerController.cutSelection();
         break;
       case 'paste':
-        void explorerController.paste(menu?.target?.kind === 'directory' ? menu.target.path : undefined);
+        void explorerController.paste(target?.kind === 'directory' ? target.path : undefined);
         break;
       case 'duplicate':
         void explorerController.duplicateSelection();
         break;
+      case 'copyPath':
+        if (target) void propertiesController.copyText(target.path);
+        break;
+      case 'copyRelativePath':
+        void explorerController.copyRelativePaths();
+        break;
+      case 'hash':
+        if (target && target.kind === 'file') propertiesController.openWithHash(target.path);
+        break;
+      case 'compress':
+        void explorerController.compressSelection();
+        break;
+      case 'extractHere':
+        if (target) void explorerController.extractZipEntry(target.path);
+        break;
+      case 'extractToFolder':
+        if (target) void explorerController.extractZipToFolder(target.path);
+        break;
+      case 'createShortcut':
+        void explorerController.createShortcutForSelection();
+        break;
+      case 'shareSendTo': {
+        // Unified Share / Send To — real destinations, single or multi selection.
+        const paths = selectedPaths.length > 0 ? selectedPaths : target ? [target.path] : [];
+        const kinds = paths
+          .map((p) => entries.find((e) => e.path === p)?.kind)
+          .filter((k): k is FileEntry['kind'] => k !== undefined);
+        if (paths.length > 0) void shareSendToController.open(paths, kinds);
+        break;
+      }
+      case 'lock': {
+        const paths = selectedPaths.length > 0
+          ? selectedPaths.filter((p) => entries.find((e) => e.path === p && e.locked !== true))
+          : target && !target.locked
+            ? [target.path]
+            : [];
+        if (paths.length > 0) useVaultUiStore.getState().openLock(paths);
+        break;
+      }
+      case 'unlock': {
+        // Resolve real vault ids from the renderer vault store (id = vault UUID,
+        // not the path) for the locked selection.
+        const vaultItems = useVaultStore.getState().items;
+        const locked = selectedEntries.filter((e) => e.locked === true);
+        const ids = locked
+          .map((e) => vaultItems.find((v) => v.originalPath === e.path)?.id)
+          .filter((id): id is string => !!id);
+        const label = locked.length === 1 ? locked[0].name : `${locked.length} locked item(s)`;
+        if (ids.length > 0) useVaultUiStore.getState().openUnlock(ids, label);
+        else if (target?.locked) useVaultUiStore.getState().openUnlock([], target.name);
+        break;
+      }
+      case 'properties':
+        if (target) propertiesController.open(target.path);
+        break;
       case 'delete':
         void explorerController.deleteSelection();
+        break;
+      case 'deletePermanently':
+        void explorerController.deletePermanently();
+        break;
+      case 'newFolder':
+        void explorerController.newFolder();
+        break;
+      case 'newFile':
+        explorerController.openNewFile();
+        break;
+      case 'refresh':
+        void explorerController.refresh();
         break;
     }
   };
@@ -325,7 +447,7 @@ export function ExplorerView(): React.JSX.Element {
     isDropTarget: dropTargetPath === entry.path && entry.kind === 'directory',
     isDraggingSource: dragSourcePaths?.includes(entry.path) ?? false,
     onSelect: handleRowClick(entry),
-    onOpen: () => void explorerController.openDirectory(entry.path),
+    onOpen: () => void explorerController.openEntry(entry),
     onOpenInNewTab: () => void explorerController.openInNewTab(entry.path),
     onContextMenu: handleContextMenu(entry),
     onDragStart: (paths: string[]) => {
@@ -336,6 +458,7 @@ export function ExplorerView(): React.JSX.Element {
 
   const showEmpty = !tab.loading && !tab.error && entries.length === 0 && !filter;
   const showFilterEmpty = !tab.loading && !tab.error && entries.length > 0 && visibleEntries.length === 0;
+  const groups = groupEntries(visibleEntries, groupBy);
 
   return (
     <div className="explorer-root">
@@ -417,31 +540,44 @@ export function ExplorerView(): React.JSX.Element {
           />
         )}
         {viewMode === 'grid' ? (
-          <div className="file-grid">
-            {visibleEntries.map((entry) => (
-              <FileCard key={entry.path} {...itemProps(entry)} />
-            ))}
+          <div className="file-sections">
+            {visibleEntries.some((e) => e.kind === 'directory') && (
+              <section className="file-section" aria-label="Folders">
+                <div className="file-section-head">Folders</div>
+                <div className="file-grid">
+                  {visibleEntries
+                    .filter((e) => e.kind === 'directory')
+                    .map((entry) => (
+                      <FileCard key={entry.path} {...itemProps(entry)} />
+                    ))}
+                </div>
+              </section>
+            )}
+            {visibleEntries.some((e) => e.kind !== 'directory') && (
+              <section className="file-section" aria-label="Files">
+                <div className="file-section-head">Files</div>
+                <div className="file-grid file-grid-files">
+                  {visibleEntries
+                    .filter((e) => e.kind !== 'directory')
+                    .map((entry) => (
+                      <FileCard key={entry.path} {...itemProps(entry)} />
+                    ))}
+                </div>
+              </section>
+            )}
           </div>
         ) : (
-          visibleEntries.map((entry) => <FileListItem key={entry.path} {...itemProps(entry)} />)
+          groups.map((g) => (
+            <div key={g.header || '__ungrouped'} className="entry-group">
+              {g.header && <div className="entry-group-head">{g.header}</div>}
+              {g.entries.map((entry) => (
+                <FileListItem key={entry.path} {...itemProps(entry)} />
+              ))}
+            </div>
+          ))
         )}
         {menu && (
-          <div className="context-menu" style={{ left: menu.x, top: menu.y }}>
-            {menuItems.map((item) => (
-              <div key={item.id}>
-                {item.separatorBefore && <div className="context-menu-separator" />}
-                <div
-                  className={`context-menu-item${item.enabled ? '' : ' disabled'}${item.danger ? ' danger' : ''}`}
-                  onClick={() => {
-                    if (item.enabled) runMenuAction(item.id);
-                  }}
-                >
-                  <span>{item.label}</span>
-                  {item.shortcut && <span className="context-menu-shortcut">{item.shortcut}</span>}
-                </div>
-              </div>
-            ))}
-          </div>
+          <ContextMenu x={menu.x} y={menu.y} items={menuItems} onAction={runMenuAction} onClose={closeMenu} />
         )}
       </div>
       {!tab.loading && visibleEntries.length > 0 && (

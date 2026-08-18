@@ -13,17 +13,27 @@ export interface ExplorerTab {
   forward: string[];
 }
 
+/** A tab that was closed, kept so it can be reopened (Ctrl+Shift+T). */
+export interface ClosedTab {
+  id: string;
+  dir: string;
+}
+
 interface ExplorerState {
   tabs: ExplorerTab[];
   activeTabId: string | null;
   clipboardOperation: ClipboardOperation | null;
   clipboardPaths: string[];
+  /** Recently closed tabs (dir + id), newest first, capped. */
+  closedTabs: ClosedTab[];
 
   // Tab lifecycle
   openTab(dir: string): string;
   closeTab(id: string): void;
   activateTab(id: string): void;
   duplicateTab(id: string): string | null;
+  /** Reopen the most recently closed tab's folder (no-op when none). */
+  reopenClosedTab(): string | null;
 
   // Active tab operations (no-ops when no active tab)
   setActiveDir(dir: string): void;
@@ -44,11 +54,14 @@ interface ExplorerState {
   clearClipboard(): void;
 }
 
-const initial: Pick<ExplorerState, 'tabs' | 'activeTabId' | 'clipboardOperation' | 'clipboardPaths'> = {
+const MAX_CLOSED_TABS = 10;
+
+const initial: Pick<ExplorerState, 'tabs' | 'activeTabId' | 'clipboardOperation' | 'clipboardPaths' | 'closedTabs'> = {
   tabs: [],
   activeTabId: null,
   clipboardOperation: null,
-  clipboardPaths: []
+  clipboardPaths: [],
+  closedTabs: []
 };
 
 function newTab(dir: string): ExplorerTab {
@@ -83,10 +96,23 @@ export const useExplorerStore = create<ExplorerState>()((set, get) => ({
 
   closeTab: (id) =>
     set((s) => {
+      const closed = s.tabs.find((t) => t.id === id);
       const tabs = s.tabs.filter((t) => t.id !== id);
       const activeTabId = s.activeTabId === id ? (tabs.length > 0 ? tabs[tabs.length - 1].id : null) : s.activeTabId;
-      return { tabs, activeTabId };
+      const closedTabs = closed
+        ? [{ id: closed.id, dir: closed.currentDir }, ...s.closedTabs].slice(0, MAX_CLOSED_TABS)
+        : s.closedTabs;
+      return { tabs, activeTabId, closedTabs };
     }),
+
+  reopenClosedTab: () => {
+    const s = get();
+    const last = s.closedTabs[0];
+    if (!last) return null;
+    const id = s.openTab(last.dir);
+    set({ closedTabs: s.closedTabs.slice(1) });
+    return id;
+  },
 
   activateTab: (id) => set({ activeTabId: id }),
 

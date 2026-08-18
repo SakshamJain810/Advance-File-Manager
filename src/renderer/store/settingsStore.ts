@@ -16,7 +16,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showPreviewPanel: true,
   startupLocation: 'home',
   lastDirectory: null,
-  confirmDelete: true
+  confirmDelete: true,
+  showHiddenFiles: false,
+  showFileExtensions: true
 };
 
 export const useSettingsStore = create<SettingsState>()((set, get) => ({

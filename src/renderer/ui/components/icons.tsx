@@ -57,6 +57,15 @@ export function DriveIcon(p: IconProps): React.JSX.Element {
   );
 }
 
+export function OneDriveIcon(p: IconProps): React.JSX.Element {
+  return (
+    <Icon {...p}>
+      <path d="M3.5 12.5a3.5 3.5 0 0 1 3.4-4.5 5 5 0 0 1 9.4-1 4.6 4.6 0 0 1 4.2 5.5 4.6 4.6 0 0 1-4.6 3.5H7.5A4 4 0 0 1 3.5 12.5z" />
+      <path d="M9 14.5l3-3 3 3M12 11.5V18" />
+    </Icon>
+  );
+}
+
 export function FileGenericIcon(p: IconProps): React.JSX.Element {
   return (
     <Icon {...p}>
@@ -309,6 +318,15 @@ export function PlusIcon(p: IconProps): React.JSX.Element {
   );
 }
 
+export function CopyIcon(p: IconProps): React.JSX.Element {
+  return (
+    <Icon {...p}>
+      <rect x="8" y="8" width="11" height="11" rx="2" />
+      <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
+    </Icon>
+  );
+}
+
 export function CloseIcon(p: IconProps): React.JSX.Element {
   return (
     <Icon {...p}>
@@ -399,6 +417,88 @@ export function VaultIcon(p: IconProps): React.JSX.Element {
     <Icon {...p}>
       <rect x="4" y="10" width="16" height="10" rx="2" />
       <path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v2.5" />
+    </Icon>
+  );
+}
+
+export function LockIcon(p: IconProps): React.JSX.Element {
+  return (
+    <Icon {...p}>
+      <rect x="5" y="11" width="14" height="9" rx="2" />
+      <path d="M8 11V8a4 4 0 0 1 8 0v3M12 14.5v2" />
+    </Icon>
+  );
+}
+
+export function UnlockIcon(p: IconProps): React.JSX.Element {
+  return (
+    <Icon {...p}>
+      <rect x="5" y="11" width="14" height="9" rx="2" />
+      <path d="M8 11V8a4 4 0 0 1 7.5-2.6M12 14.5v2" />
+    </Icon>
+  );
+}
+
+export function CutIcon(p: IconProps): React.JSX.Element {
+  return (
+    <Icon {...p}>
+      <circle cx="6" cy="6" r="2.5" />
+      <circle cx="6" cy="18" r="2.5" />
+      <path d="M8.1 7.5L20 19M8.1 16.5L20 5M12.5 12l-2.2-1.7" />
+    </Icon>
+  );
+}
+
+export function PasteIcon(p: IconProps): React.JSX.Element {
+  return (
+    <Icon {...p}>
+      <rect x="5" y="5" width="14" height="16" rx="2" />
+      <path d="M9 5V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1M9 12h6M9 16h6" />
+    </Icon>
+  );
+}
+
+export function GpuIcon(p: IconProps): React.JSX.Element {
+  return (
+    <Icon {...p}>
+      <rect x="5" y="5" width="14" height="11" rx="2" />
+      <path d="M9 16v3M15 16v3M5 9H2M22 9h-3M5 13H2M22 13h-3" />
+      <circle cx="12" cy="10.5" r="2" />
+    </Icon>
+  );
+}
+
+export function SparkIcon(p: IconProps): React.JSX.Element {
+  return (
+    <Icon {...p}>
+      <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" />
+      <path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z" />
+    </Icon>
+  );
+}
+
+export function PinIcon(p: IconProps): React.JSX.Element {
+  return (
+    <Icon {...p}>
+      <path d="M9 4h6l-1 5 3 3v2H12v5l-1 1-1-1v-5H6v-2l3-3z" />
+    </Icon>
+  );
+}
+
+export function ExpandIcon(p: IconProps): React.JSX.Element {
+  return (
+    <Icon {...p}>
+      <path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3" />
+    </Icon>
+  );
+}
+
+export function MoreIcon(p: IconProps): React.JSX.Element {
+  return (
+    <Icon {...p}>
+      <circle cx="5" cy="12" r="1.3" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none" />
+      <circle cx="19" cy="12" r="1.3" fill="currentColor" stroke="none" />
     </Icon>
   );
 }
