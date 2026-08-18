@@ -8,6 +8,7 @@ import type {
   OperationResult
 } from '../shared/types';
 import { ok, fail } from './fileOps';
+import { isLegacyJunctionAlias } from './traversal';
 
 const VISIT_BUDGET = 50000; // cap entries visited per analysis
 const LARGEST_KEEP = 20;
@@ -40,14 +41,20 @@ export async function analyzeDirectory(rootDir: string): Promise<OperationResult
     } catch {
       realDir = dir;
     }
+    // Legacy junction alias (eg C:\Documents and Settings → C:\Users): its
+    // canonical location is walked through the real path; following the alias
+    // first poisons the visited set so the canonical dir is never descended.
+    if (isLegacyJunctionAlias(dir, realDir)) return;
     if (walkedDirs.has(realDir)) return;
-    walkedDirs.add(realDir);
     let names: string[];
     try {
       names = await fsp.readdir(dir);
     } catch {
       return;
     }
+    // Mark walked only after a successful readdir so an unreadable dir never
+    // poisons the set for its canonical path.
+    walkedDirs.add(realDir);
     for (const name of names) {
       if (truncated) return;
       if (name === 'node_modules' || name === '.git' || name === '$Recycle.Bin' || name === 'System Volume Information') {
@@ -134,14 +141,20 @@ export async function findCleanupCandidates(rootDir: string): Promise<OperationR
     } catch {
       realDir = dir;
     }
+    // Legacy junction alias (eg C:\Documents and Settings → C:\Users): its
+    // canonical location is walked through the real path; following the alias
+    // first poisons the visited set so the canonical dir is never descended.
+    if (isLegacyJunctionAlias(dir, realDir)) return;
     if (walkedDirs.has(realDir)) return;
-    walkedDirs.add(realDir);
     let names: string[];
     try {
       names = await fsp.readdir(dir);
     } catch {
       return;
     }
+    // Mark walked only after a successful readdir so an unreadable dir never
+    // poisons the set for its canonical path.
+    walkedDirs.add(realDir);
     let dirHasRealContent = false;
     for (const name of names) {
       if (truncated) return;

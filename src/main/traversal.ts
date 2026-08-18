@@ -21,6 +21,44 @@ export const SKIP_DIR_NAMES = new Set([
   'System Volume Information'
 ]);
 
+/**
+ * OS-created legacy junction aliases (lowercase). They are junctions to
+ * canonical locations that a tree walk reaches through their real path
+ * (Documents and Settings → C:\Users, Application Data → AppData\Roaming,
+ * My Documents → Documents, …).
+ *
+ * Following an alias FIRST poisons the realpath-keyed visited set: the
+ * canonical dir's realpath is marked walked before it is ever enumerated, so
+ * its whole subtree is silently skipped. Concretely, on a drive-root walk
+ * `C:\Documents and Settings` (readdir throws EPERM) resolves to `C:\Users`
+ * and marks it walked; when the real `C:\Users` is reached the visited set
+ * kills the descent — the drive walk finds nothing under the user profile.
+ */
+export const LEGACY_JUNCTION_ALIASES = new Set([
+  'documents and settings',
+  'application data',
+  'local settings',
+  'my documents',
+  'nethood',
+  'printhood',
+  'recent',
+  'sendto',
+  'start menu',
+  'templates',
+  'cookies',
+  'history'
+]);
+
+/**
+ * True when `literalPath` is one of the legacy junction aliases (i.e. its
+ * realpath differs from the literal path). A genuine user folder that merely
+ * shares the name resolves to itself and is walked normally.
+ */
+export function isLegacyJunctionAlias(literalPath: string, realPath: string): boolean {
+  if (realPath.toLowerCase() === literalPath.toLowerCase()) return false;
+  return LEGACY_JUNCTION_ALIASES.has(path.basename(literalPath).toLowerCase());
+}
+
 export interface WalkVisitor {
   onFile?(entry: FileEntry, full: string): void | Promise<void>;
   onDir?(entry: FileEntry, full: string): void | Promise<void>;
@@ -81,8 +119,8 @@ export async function walkTree(options: WalkOptions): Promise<WalkSummary> {
     } catch {
       realDir = dir;
     }
+    if (isLegacyJunctionAlias(dir, realDir)) return;
     if (walkedDirs.has(realDir)) return;
-    walkedDirs.add(realDir);
 
     let names: string[];
     try {
@@ -90,6 +128,9 @@ export async function walkTree(options: WalkOptions): Promise<WalkSummary> {
     } catch {
       return;
     }
+    // Mark walked only AFTER a successful readdir: an unreadable dir must not
+    // poison the set for its canonical path (the alias case above).
+    walkedDirs.add(realDir);
     for (const name of names) {
       if (truncated) return;
       const full = path.join(dir, name);

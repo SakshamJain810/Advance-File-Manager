@@ -302,12 +302,24 @@ describe('failures and cancellation', () => {
 });
 
 describe('end-to-end duplicate flow with the local provider', () => {
-  it('scans, proposes destructive follow-up, waits, and deletes on approval', async () => {
+  it('scans, proposes a Recycle-Bin (trash) follow-up, waits, and removes on approval', async () => {
     const a = await write('a.txt', 'same-content');
     const b = await write('sub/b.txt', 'same-content');
     await write('c.txt', 'unique-content');
 
     const registry = createDefaultRegistry();
+    // `trash` needs Electron's shell API; stub it with a real deletion so the
+    // orchestrator flow (risk gating → confirmation → execution) is exercised.
+    registry.register(
+      { name: 'trash', description: 'trash stub', category: 'action', risk: 'high', argsSchema: [] },
+      async (args) => {
+        const paths = args.paths as string[];
+        for (const p of paths) {
+          await fsp.rm(p, { recursive: true, force: true });
+        }
+        return { tool: 'trash', ok: true, data: { moved: paths, failed: [] }, durationMs: 0 };
+      }
+    );
     const provider = new LocalHeuristicProvider(registry);
     const { orch, events } = makeOrchestrator(provider, registry);
 
@@ -316,7 +328,7 @@ describe('end-to-end duplicate flow with the local provider', () => {
 
     const pending = orch.getState().pendingConfirmation!;
     expect(pending.steps.length).toBe(1);
-    expect(pending.steps[0].tool).toBe('delete');
+    expect(pending.steps[0].tool).toBe('trash');
     expect(pending.affectedCount).toBe(2);
     expect(events.some((e) => e.type === 'awaiting_confirmation')).toBe(true);
 

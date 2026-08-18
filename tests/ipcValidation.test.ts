@@ -67,6 +67,20 @@ describe('isSearchOptions', () => {
     expect(isSearchOptions({ query: 'x' })).toBe(false); // missing rootDir
     expect(isSearchOptions({ rootDir: 'C:\\', query: null })).toBe(false);
   });
+
+  it('accepts multi-root searches with bounded concurrency', () => {
+    expect(isSearchOptions({ rootDir: 'C:\\', query: 'x', roots: ['C:\\', 'D:\\', 'C:\\Users\\me\\OneDrive'], concurrency: 8 })).toBe(true);
+    expect(isSearchOptions({ rootDir: '', query: 'x', roots: ['C:\\'] })).toBe(true);
+  });
+
+  it('rejects malformed roots / concurrency', () => {
+    expect(isSearchOptions({ rootDir: 'C:\\', query: 'x', roots: ['', 'D:\\'] })).toBe(false); // empty root
+    expect(isSearchOptions({ rootDir: 'C:\\', query: 'x', roots: 'C:\\' })).toBe(false); // not an array
+    expect(isSearchOptions({ rootDir: 'C:\\', query: 'x', roots: [42] })).toBe(false);
+    expect(isSearchOptions({ rootDir: 'C:\\', query: 'x', concurrency: 0 })).toBe(false);
+    expect(isSearchOptions({ rootDir: 'C:\\', query: 'x', concurrency: -3 })).toBe(false);
+    expect(isSearchOptions({ rootDir: 'C:\\', query: 'x', concurrency: 'high' })).toBe(false);
+  });
 });
 
 describe('isAppSettings', () => {

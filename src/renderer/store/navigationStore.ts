@@ -4,10 +4,15 @@ export type RouteId =
   | 'dashboard'
   | 'explorer'
   | 'thispc'
+  | 'recyclebin'
   | 'favorites'
   | 'analytics'
   | 'cleanup'
   | 'search'
+  | 'memory'
+  | 'automation'
+  | 'storage'
+  | 'vault'
   | 'settings';
 
 interface NavigationState {

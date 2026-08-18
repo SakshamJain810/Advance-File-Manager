@@ -16,7 +16,8 @@ import type {
 } from '../../shared/agentTypes';
 import { confirmationSteps, type LLMProvider } from './llmProvider';
 import { needsConfirmation } from './safety';
-import type { ToolRegistry } from './toolRegistry';
+import { setActiveSearchCtx, type ToolRegistry } from './toolRegistry';
+import type { SearchProgress } from '../search';
 
 // ---------------------------------------------------------------------------
 // Agent Orchestrator.
@@ -48,11 +49,42 @@ function nextEventId(): string {
 
 const VERIFIABLE_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>([
   'delete',
+  'trash',
   'move',
   'copy',
   'duplicate',
   'create_folder',
-  'rename'
+  'rename',
+  'compress_zip',
+  'extract_zip',
+  'create_shortcut',
+  'restore'
+]);
+
+/** Long-running search tools that expose progress + cooperative cancellation. */
+const SEARCH_HOOK_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>([
+  'search_files',
+  'search_by_extension',
+  'search_by_size',
+  'search_by_date',
+  'search_pc'
+]);
+
+/** Tools whose empty result means "no matching files" (honest zero-match reports). */
+const SEARCH_RESULT_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>([
+  'search_files',
+  'search_by_extension',
+  'search_by_size',
+  'search_by_date',
+  'search_pc',
+  'search_content',
+  'find_large_files',
+  'find_old_files',
+  'get_recent_files',
+  'find_empty_folders',
+  'find_empty_folders_pc',
+  'find_largest_folders',
+  'find_largest_folders_pc'
 ]);
 
 export class AgentOrchestrator {
@@ -69,6 +101,8 @@ export class AgentOrchestrator {
   private running = false;
   private cancelRequested = false;
   private confirmResolver: ((approved: boolean) => void) | null = null;
+  /** Shared cancellation flag for the currently running search tool traversal. */
+  private activeSearchSignal: { aborted: boolean } | null = null;
   private readonly confirmationTimeoutMs: number;
 
   constructor(private readonly options: OrchestratorOptions) {
@@ -139,6 +173,10 @@ export class AgentOrchestrator {
   /** Cancel the running request. Safe to call from any state. */
   cancel(): void {
     this.cancelRequested = true;
+    // Cooperatively abort an in-flight search traversal: the tool executor
+    // shares this signal object with the engine, which stops enqueueing and
+    // returns partial results with cancelled=true.
+    if (this.activeSearchSignal) this.activeSearchSignal.aborted = true;
     const resolver = this.confirmResolver;
     if (resolver) {
       this.confirmResolver = null;
@@ -187,6 +225,17 @@ export class AgentOrchestrator {
         }
         const result = await this.executeStep(step);
         if (!result.ok) {
+          // Error recovery: when the tool attached a safe suggestion (eg the
+          // destination folder is missing), ask before creating it and retry
+          // the step once. Never silently creates anything.
+          const recovered = await this.tryRecover(step, result);
+          if (recovered) {
+            step.status = 'completed';
+            this.completedActions.push({ label: step.label, tool: step.tool, result: step.result as ToolResult });
+            this.emit('info', `Recovered after "${step.label}" — retried and completed.`, { tool: step.tool, stepId: step.id, ok: true });
+            this.pushState();
+            continue;
+          }
           step.status = 'failed';
           this.errors.push({ code: 'step_failed', message: result.error ?? 'Step failed.', recoverable: true });
           this.status = 'failed';
@@ -199,7 +248,7 @@ export class AgentOrchestrator {
         this.completedActions.push({ label: step.label, tool: step.tool, result });
 
         // Allow the provider to extend the plan after an analysis step.
-        const followUps = this.options.provider.buildFollowUp(step, result);
+        const followUps = await this.options.provider.buildFollowUp(step, result);
         if (followUps && followUps.length > 0) {
           plan.steps.push(...followUps);
           plan.requiresConfirmation = plan.steps.some((s) => s.requiresConfirmation);
@@ -238,7 +287,28 @@ export class AgentOrchestrator {
     const activity = activityEventType(step.tool);
     this.emit(activity, `Running "${step.label}"…`, { tool: step.tool, stepId: step.id });
     this.pushState();
-    const result = await this.options.registry.execute(step.tool, step.args);
+    // Long-running searches get a shared context: the tool executor forwards
+    // the cancellation signal + progress callback into the traversal engine,
+    // so Cancel stops the walk and the HUD shows real progress.
+    const searchTool = SEARCH_HOOK_TOOLS.has(step.tool);
+    let searchSignal: { aborted: boolean } | null = null;
+    if (searchTool) {
+      searchSignal = { aborted: false };
+      this.activeSearchSignal = searchSignal;
+      setActiveSearchCtx({
+        signal: searchSignal,
+        onProgress: (p) => this.emitSearchProgress(step, p)
+      });
+    }
+    let result: ToolResult;
+    try {
+      result = await this.options.registry.execute(step.tool, step.args);
+    } finally {
+      if (searchTool) {
+        this.activeSearchSignal = null;
+        setActiveSearchCtx(null);
+      }
+    }
     step.result = result;
     this.recentToolResults.push(result);
     if (this.recentToolResults.length > MAX_RECENT_RESULTS) {
@@ -249,7 +319,86 @@ export class AgentOrchestrator {
       result.ok ? `"${step.label}" completed in ${result.durationMs}ms.` : `"${step.label}" failed.`,
       { tool: step.tool, stepId: step.id, ok: result.ok }
     );
+    // Honest partial-failure reporting (eg "8 moved, 2 failed") — a bulk
+    // operation is never reported as fully successful when some items failed.
+    if (result.ok) {
+      const failed = ((result.data ?? {}) as { failed?: { path: string; error: string }[] }).failed;
+      if (Array.isArray(failed) && failed.length > 0) {
+        const doneCount = Array.isArray((result.data as { pasted?: unknown[] }).pasted)
+          ? (result.data as { pasted: unknown[] }).pasted.length
+          : 0;
+        this.emit(
+          'info',
+          `"${step.label}": ${doneCount} succeeded, ${failed.length} failed (${failed[0].error}).`,
+          { tool: step.tool, stepId: step.id, ok: true, data: { failed } }
+        );
+      }
+    }
     return result;
+  }
+
+  /** Stream real search progress into the HUD event stream (throttled in the engine). */
+  private emitSearchProgress(step: AgentPlanStep, p: SearchProgress): void {
+    const percent =
+      p.rootCount > 0 ? Math.min(99, Math.max(1, Math.round(((p.rootIndex + 1) / p.rootCount) * 100))) : undefined;
+    this.emit('progress', `Searching… scanned ${p.scannedItems.toLocaleString()} item(s), ${p.matchesFound.toLocaleString()} match(es)`, {
+      tool: step.tool,
+      stepId: step.id,
+      progress: percent,
+      data: { scannedItems: p.scannedItems, scannedDirs: p.scannedDirs, matchesFound: p.matchesFound, currentPath: p.currentPath }
+    });
+  }
+
+  /**
+   * Phase 5 error recovery: gate a tool-provided recovery behind user
+   * confirmation, execute it, then retry the failed step once. Returns true
+   * when the retry succeeded. Never acts without approval.
+   */
+  private async tryRecover(step: AgentPlanStep, result: ToolResult): Promise<boolean> {
+    const rec = result.recovery;
+    if (!rec) return false;
+    const plan = this.activePlan;
+    if (!plan) return false;
+    const recoveryStep: AgentPlanStep = {
+      id: `recovery-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      label: rec.label,
+      description: rec.description,
+      tool: rec.tool,
+      args: rec.args,
+      risk: 'medium',
+      requiresConfirmation: true,
+      affectedPaths: [],
+      status: 'pending'
+    };
+    const recoveryPlan: AgentPlan = {
+      id: `recovery-${plan.id}`,
+      summary: rec.label,
+      explanation: rec.description,
+      confidence: 'high',
+      steps: [recoveryStep],
+      requiresConfirmation: true,
+      riskLevel: 'medium'
+    };
+    const approved = await this.gateConfirmation(recoveryPlan);
+    if (!approved || this.cancelRequested) {
+      step.result = {
+        ...result,
+        error: `${result.error ?? 'The step failed.'} Recovery was not approved.`
+      };
+      return false;
+    }
+    const recResult = await this.executeStep(recoveryStep);
+    if (!recResult.ok) {
+      step.result = {
+        ...result,
+        error: `${result.error ?? 'The step failed.'} Recovery also failed: ${recResult.error ?? 'unknown error'}`
+      };
+      return false;
+    }
+    // Retry the original step once with the same args.
+    const retry = await this.executeStep(step);
+    step.result = retry;
+    return retry.ok;
   }
 
   /**
@@ -326,10 +475,12 @@ export class AgentOrchestrator {
     for (const step of plan.steps) {
       if (step.status !== 'completed' || !step.result || !VERIFIABLE_TOOLS.has(step.tool)) continue;
       const data = (step.result.data ?? {}) as Record<string, unknown>;
-      const pathsToCheck: string[] =
-        step.tool === 'delete'
-          ? step.affectedPaths
-          : [...((data.pasted as string[]) ?? []), ...((data.created as string[]) ?? [])];
+      // delete/trash: verify the paths are gone; everything else: verify exist.
+      const goneTools = step.tool === 'delete' || step.tool === 'trash';
+      const restoredTo = step.tool === 'restore' ? (data.restoredTo as string | undefined) : undefined;
+      const pathsToCheck: string[] = goneTools
+        ? step.affectedPaths
+        : [...((data.pasted as string[]) ?? []), ...((data.created as string[]) ?? []), ...(restoredTo ? [restoredTo] : [])];
       const missing: string[] = [];
       const present: string[] = [];
       for (const p of pathsToCheck) {
@@ -340,8 +491,8 @@ export class AgentOrchestrator {
           missing.push(p);
         }
       }
-      // delete: success = paths are gone; create/move/copy: success = paths exist.
-      const ok = step.tool === 'delete' ? missing.length === pathsToCheck.length : present.length === pathsToCheck.length;
+      // delete/trash: success = paths are gone; create/move/copy: paths exist.
+      const ok = goneTools ? missing.length === pathsToCheck.length : present.length === pathsToCheck.length;
       const note = ok
         ? `${step.label}: verified (${present.length}/${pathsToCheck.length} path(s) confirmed).`
         : `${step.label}: verification found ${missing.length} unconfirmed path(s).`;
@@ -368,10 +519,29 @@ export class AgentOrchestrator {
   }
 
   private summaryMessage(plan: AgentPlan): string {
-    const done = plan.steps.filter((s) => s.status === 'completed').map((s) => s.label);
+    const completed = plan.steps.filter((s) => s.status === 'completed');
+    const done = completed.map((s) => s.label);
     const skipped = plan.steps.filter((s) => s.status === 'denied' || s.status === 'cancelled').length;
-    const base = done.length > 0 ? `Completed: ${done.join('; ')}.` : 'Done.';
-    return skipped > 0 ? `${base} ${skipped} step(s) were not executed.` : base;
+    let base = done.length > 0 ? `Completed: ${done.join('; ')}.` : 'Done.';
+    if (skipped > 0) base = `${base} ${skipped} step(s) were not executed.`;
+
+    // Honest zero-match report: a search that found nothing is NOT "completed
+    // successfully" in the user's eyes — say so plainly.
+    const searchSteps = completed.filter((s) => SEARCH_RESULT_TOOLS.has(s.tool));
+    if (searchSteps.length > 0 && searchSteps.every((s) => hasZeroResults(s))) {
+      return 'No matching files found in the searched scope.';
+    }
+
+    // Partial failures (eg "8 moved, 2 failed") are never hidden.
+    let failedCount = 0;
+    for (const s of completed) {
+      const f = ((s.result?.data ?? {}) as { failed?: unknown[] }).failed;
+      if (Array.isArray(f)) failedCount += f.length;
+    }
+    if (failedCount > 0) {
+      base = `${base} ${failedCount} item(s) failed.`;
+    }
+    return base;
   }
 
   private response(status: AgentStatus, message: string, plan?: AgentPlan): AgentResponse {
@@ -415,19 +585,34 @@ export class AgentOrchestrator {
   }
 }
 
+/** True when a completed search step returned zero real items. */
+function hasZeroResults(step: AgentPlanStep): boolean {
+  const d = (step.result?.data ?? {}) as { matches?: unknown[]; files?: unknown[]; entries?: unknown[] };
+  return (
+    (Array.isArray(d.matches) && d.matches.length === 0) ||
+    (Array.isArray(d.files) && d.files.length === 0) ||
+    (Array.isArray(d.entries) && d.entries.length === 0)
+  );
+}
+
 /** Maps a tool onto the HUD activity event type it represents. */
 function activityEventType(tool: ToolName): AgentEvent['type'] {
   if (tool.startsWith('search')) return 'searching';
   if (
     tool === 'find_duplicates' ||
+    tool === 'find_duplicates_pc' ||
     tool === 'find_large_files' ||
     tool === 'find_largest_folders' ||
+    tool === 'find_largest_folders_pc' ||
     tool === 'find_old_files' ||
     tool === 'find_empty_folders' ||
-    tool === 'find_cleanup_candidates'
+    tool === 'find_empty_folders_pc' ||
+    tool === 'find_cleanup_candidates' ||
+    tool === 'find_cleanup_candidates_pc'
   ) {
     return 'scanning';
   }
+  if (tool === 'search_pc') return 'searching';
   if (tool === 'get_folder_stats' || tool === 'get_disk_usage') return 'analyzing';
   return 'tool_execution';
 }

@@ -87,8 +87,10 @@ export function colorForRisk(risk: RiskLevel): SemanticColorState {
     case 'medium':
       return 'warning';
     case 'high':
+    case 'critical':
       return 'warning';
     case 'destructive':
+    case 'blocked':
       return 'danger';
   }
 }

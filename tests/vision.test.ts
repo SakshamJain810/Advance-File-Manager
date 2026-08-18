@@ -30,6 +30,7 @@ describe('vision mode foundation', () => {
       id: 'test-provider',
       name: 'Test Provider',
       configured: true,
+      capabilities: ['image', 'screenshot'] as const,
       async analyze() {
         return {
           available: true,
@@ -47,5 +48,30 @@ describe('vision mode foundation', () => {
     // restore
     visionRegistry.register(new NoVisionProvider());
     expect(visionRegistry.status().status).toBe('not_configured');
+  });
+
+  it('capability discovery reflects the real provider (empty when none)', () => {
+    const none = visionRegistry.status();
+    expect(none.capabilities).toEqual([]);
+
+    const fake = {
+      id: 'cap-provider',
+      name: 'Cap Provider',
+      configured: true,
+      capabilities: ['image', 'folder'] as const,
+      async analyze() {
+        return {
+          available: true,
+          configured: true,
+          status: 'ready' as const,
+          provider: 'cap-provider',
+          capabilities: ['image', 'folder'],
+          observations: []
+        };
+      }
+    };
+    visionRegistry.register(fake);
+    expect(visionRegistry.status().capabilities).toEqual(['image', 'folder']);
+    visionRegistry.register(new NoVisionProvider());
   });
 });

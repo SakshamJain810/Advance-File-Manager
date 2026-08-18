@@ -1,4 +1,5 @@
 import { useSettingsStore, DEFAULT_SETTINGS } from '../store/settingsStore';
+import { useViewStore } from '../store/viewStore';
 import { filesystemService } from '../services/filesystemService';
 import { eventBus } from '../core/eventBus';
 import type { AppSettings } from '../../shared/types';
@@ -17,6 +18,10 @@ export const settingsController = {
   async patch(partial: Partial<AppSettings>): Promise<void> {
     const store = useSettingsStore.getState();
     store.patch(partial);
+    // Keep the display-level extension preference in sync with the toolbar.
+    if (partial.showFileExtensions !== undefined) {
+      useViewStore.getState().setShowExtensions(partial.showFileExtensions);
+    }
     const updated = useSettingsStore.getState().settings;
     if (!updated) return;
     const res = await filesystemService.saveSettings(updated);

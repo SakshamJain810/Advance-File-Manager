@@ -22,8 +22,10 @@ export type AgentStatus =
 /**
  * Risk classification for tools / plan steps. `read` tools never touch the
  * filesystem; `destructive` tools always require explicit user confirmation.
+ * `critical` is used for bulk irreversible operations (delete many files) and
+ * `blocked` for operations the engine refuses outright (system paths).
  */
-export type RiskLevel = 'read' | 'low' | 'medium' | 'high' | 'destructive';
+export type RiskLevel = 'read' | 'low' | 'medium' | 'high' | 'critical' | 'destructive' | 'blocked';
 
 export type ToolCategory = 'read' | 'analysis' | 'action' | 'system';
 
@@ -39,6 +41,7 @@ export type ToolName =
   | 'search_by_extension'
   | 'search_by_size'
   | 'search_by_date'
+  | 'search_content'
   | 'get_folder_stats'
   | 'get_disk_usage'
   | 'find_duplicates'
@@ -49,6 +52,12 @@ export type ToolName =
   | 'preview_file'
   | 'get_recent_files'
   | 'find_cleanup_candidates'
+  // Whole-PC search (aggregates across all accessible drives)
+  | 'search_pc'
+  | 'find_duplicates_pc'
+  | 'find_empty_folders_pc'
+  | 'find_largest_folders_pc'
+  | 'find_cleanup_candidates_pc'
   // Actions
   | 'create_folder'
   | 'rename'
@@ -58,6 +67,29 @@ export type ToolName =
   | 'duplicate'
   | 'open_file'
   | 'open_folder'
+  // Phase 4: real file management
+  | 'trash'
+  | 'compress_zip'
+  | 'extract_zip'
+  | 'get_properties'
+  | 'hash_file'
+  | 'open_with'
+  | 'create_shortcut'
+  // Phase 5: Recycle Bin restore + inspection
+  | 'restore'
+  | 'restore_items'
+  | 'list_recycle_bin'
+  | 'empty_recycle_bin'
+  // Phase 5.2: unified Share / Send To
+  | 'share_send'
+  // Phase 17: AI Vision
+  | 'vision_analyze'
+  // Phase 19: personal file memory
+  | 'memory_add'
+  | 'memory_list'
+  | 'memory_remove'
+  // Phase 21: automation draft → approval → schedule
+  | 'create_automation'
   // System / navigation
   | 'list_drives'
   | 'get_home_directory'
@@ -87,6 +119,39 @@ export interface ToolResult {
   data?: unknown;
   error?: string;
   durationMs: number;
+  /**
+   * Optional suggested recovery for a failed step (eg "the destination folder
+   * is missing — create it?"). The orchestrator gates it behind a separate
+   * confirmation before executing, then retries the failed step once.
+   */
+  recovery?: ToolRecovery;
+}
+
+/** A safe, confirmation-gated next step proposed after a tool failure. */
+export interface ToolRecovery {
+  tool: ToolName;
+  args: Record<string, unknown>;
+  label: string;
+  description: string;
+}
+
+/**
+ * Optional instruction attached to a plan step for the provider's follow-up
+ * hook: once the step completes with results, the provider proposes a step
+ * that operates on those results ("search then move", "organize"). Plain
+ * serializable data — never functions — so it safely crosses IPC.
+ */
+export interface PlanFollowUp {
+  kind: 'move_results' | 'organize';
+  /** Tool the follow-up will invoke on the results. */
+  tool: ToolName;
+  risk: RiskLevel;
+  label: string;
+  description: string;
+  /** Base args; the result paths are injected under `pathsKey`. */
+  args: Record<string, unknown>;
+  /** Arg key that receives the result paths ('sources' | 'paths'). */
+  pathsKey: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -116,6 +181,8 @@ export interface AgentPlanStep {
   affectedPaths: string[];
   status: PlanStepStatus;
   result?: ToolResult;
+  /** When present, the provider proposes a follow-up step on this step's results. */
+  followUp?: PlanFollowUp;
 }
 
 export interface AgentPlan {
@@ -164,6 +231,64 @@ export interface AgentContext {
   selectedDrive?: string;
   /** Available drives discovered at request time. */
   drives?: DriveInfo[];
+  /** Text of the immediately preceding agent request (for follow-ups). */
+  previousRequestText?: string;
+  /** Human label of the previous request's search scope (for follow-ups). */
+  previousScopeLabel?: string;
+  /**
+   * Real filesystem entries from the previous request's result set. Lets
+   * follow-ups like "Move those to D:\\Archive" or "Open the largest one" act
+   * on the previous results instead of rescanning. References only — never
+   * copies or moves the originals.
+   */
+  previousResults?: FileEntry[];
+}
+
+// ---------------------------------------------------------------------------
+// Search scope model
+// ---------------------------------------------------------------------------
+
+/**
+ * Where an agent search/analysis should run. The parser infers this from
+ * natural language; ambiguous requests prefer the narrower safe scope.
+ */
+export type SearchScopeType =
+  | 'current_folder'
+  | 'current_drive'
+  | 'this_pc'
+  | 'specific_drive'
+  | 'specific_folder'
+  | 'user_home'
+  | 'custom_path';
+
+export interface SearchScope {
+  type: SearchScopeType;
+  /** Resolved root directory when applicable (folder, drive root, home). */
+  rootDir?: string;
+  /** Drive letters included when type === 'this_pc'. */
+  drives?: string[];
+  /** Human label for display ("This PC", "C:", "Downloads", …). */
+  label: string;
+}
+
+/** Human label for a scope type, used in result cards. */
+export function scopeTypeLabel(type: SearchScopeType): string {
+  switch (type) {
+    case 'current_folder':
+      return 'Current folder';
+    case 'current_drive':
+      return 'Current drive';
+    case 'this_pc':
+      return 'This PC';
+    case 'specific_drive':
+      return 'Specific drive';
+    case 'specific_folder':
+      return 'Specific folder';
+    case 'user_home':
+      return 'Home';
+    case 'custom_path':
+      return 'Custom path';
+  }
 }
 
 export interface AgentRequest {
@@ -348,6 +473,13 @@ export interface VisionInput {
   data: unknown;
 }
 
+/**
+ * What a vision provider can actually analyze. A provider declares only the
+ * capabilities it genuinely implements; the UI/agent use this for honest
+ * capability discovery instead of assuming every provider sees everything.
+ */
+export type VisionCapability = 'image' | 'screenshot' | 'folder' | 'ui_state';
+
 export interface VisionObservation {
   area: string;
   summary: string;
@@ -358,8 +490,15 @@ export interface VisionObservation {
 export interface VisionResult {
   available: boolean;
   configured: boolean;
-  status: 'not_configured' | 'ready' | 'error';
+  /**
+   * Honest provider state: 'not_configured' when no provider exists,
+   * 'ready' when one is configured, 'unavailable' when a provider exists but
+   * cannot analyze this input, 'error' when the provider failed.
+   */
+  status: 'not_configured' | 'ready' | 'unavailable' | 'error';
   provider: string | null;
+  /** Real capabilities of the active provider (empty when none). */
+  capabilities?: VisionCapability[];
   observations?: VisionObservation[];
   error?: string;
 }
@@ -378,6 +517,17 @@ export interface StorageVisualization {
   totalCapacity: number;
   totalUsed: number;
   totalFree: number;
+}
+
+/**
+ * Honest storage trend: prediction values are only present once enough local
+ * history exists — otherwise `unavailableReason` explains why.
+ */
+export interface StorageTrend {
+  samples: number;
+  growthPerDay: number | null;
+  daysToLow: number | null;
+  unavailableReason: string | null;
 }
 
 export interface FolderVisualization {
@@ -413,8 +563,14 @@ export interface AgentResultCollection {
   title: string;
   /** Original natural-language request. */
   query: string;
-  /** Search scope actually used (root directory). */
+  /** Search scope actually used (root directory or "This PC …"). */
   scope: string;
+  /** Typed scope for display / re-runs (CURRENT_FOLDER, THIS_PC, …). */
+  scopeType?: SearchScopeType;
+  /** Drive letters searched when scopeType === 'this_pc'. */
+  searchedDrives?: string[];
+  /** Drives that were skipped (access denied / unavailable). */
+  skippedDrives?: string[];
   resultType: AgentResultType;
   /** Flat list of real path references (files and/or folders). */
   entries: FileEntry[];
@@ -427,6 +583,21 @@ export interface AgentResultCollection {
   /** Real total execution time of the producing tool steps. */
   durationMs: number;
   createdAt: number;
+  // -------------------------------------------------------------------------
+  // Honest search-completion state (whole-PC and scoped searches). These are
+  // only ever set from REAL tool-result data — a search that stopped early is
+  // never presented as a full scan.
+  // -------------------------------------------------------------------------
+  /** True only when every accessible location in the scope was scanned. */
+  searchComplete?: boolean;
+  /** True when the user cancelled the search mid-traversal. */
+  searchCancelled?: boolean;
+  /** True when a resource safety limit ended the traversal early. */
+  searchTruncated?: boolean;
+  /** Locations that could not be read during the traversal. */
+  inaccessibleCount?: number;
+  /** REAL total matches found (may exceed the entries shown). */
+  totalMatches?: number;
 }
 
 // ---------------------------------------------------------------------------

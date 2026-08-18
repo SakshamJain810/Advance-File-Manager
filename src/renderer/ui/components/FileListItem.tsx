@@ -2,7 +2,9 @@ import { useEffect, useRef } from 'react';
 import type { FileEntry } from '../../../shared/types';
 import { explorerController } from '../../controllers/explorerController';
 import { useExplorerStore } from '../../store/explorerStore';
+import { useViewStore, type DetailsColumnKey } from '../../store/viewStore';
 import { useFavoritesStore } from '../../store/favoritesStore';
+import { displayName } from '../entryDisplay';
 import { FileEntryIcon, StarIcon } from './icons';
 import { semClass } from './tokens';
 import { formatBytesShort } from './StorageBar';
@@ -12,6 +14,12 @@ function fileTypeLabel(entry: FileEntry): string {
   const dot = entry.name.lastIndexOf('.');
   const ext = dot > 0 ? entry.name.slice(dot + 1).toLowerCase() : '';
   return ext ? ext.toUpperCase() : 'File';
+}
+
+function fileExtensionOf(name: string): string {
+  const dot = name.lastIndexOf('.');
+  if (dot <= 0) return '—';
+  return name.slice(dot + 1).toLowerCase();
 }
 
 function formatDate(ms: number): string {
@@ -37,6 +45,11 @@ export function FileListItem(p: FileListItemProps): React.JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null);
   const tab = useExplorerStore((s) => s.tabs.find((t) => t.id === s.activeTabId));
   const isFavorite = useFavoritesStore((s) => s.favorites.includes(entry.path));
+  const viewMode = useViewStore((s) => s.viewMode);
+  const showExtensions = useViewStore((s) => s.showExtensions);
+  const detailsColumns = useViewStore((s) => s.detailsColumns);
+  const details = viewMode === 'details';
+  const col = (key: DetailsColumnKey): boolean => details && detailsColumns[key];
 
   useEffect(() => {
     if (renaming && inputRef.current) {
@@ -103,7 +116,8 @@ export function FileListItem(p: FileListItemProps): React.JSX.Element {
       onDrop={entry.kind === 'directory' ? handleDrop : undefined}
       onClick={p.onSelect}
       onDoubleClick={() => {
-        if (entry.kind === 'directory') p.onOpen();
+        // Files open with the OS default application; folders navigate inside AFM-X.
+        p.onOpen();
       }}
       onContextMenu={p.onContextMenu}
       onKeyDown={(e) => {
@@ -118,6 +132,7 @@ export function FileListItem(p: FileListItemProps): React.JSX.Element {
     >
       <span className={`entry-icon ${semClass(entry.kind === 'directory' ? 'folder' : 'file')}`}>
         <FileEntryIcon entry={entry} size={17} />
+        {entry.locked && <span className="vault-lock-badge" title="Locked in the Secure Vault">🔒</span>}
       </span>
       {renaming ? (
         <input
@@ -133,13 +148,20 @@ export function FileListItem(p: FileListItemProps): React.JSX.Element {
         />
       ) : (
         <span className="entry-name">
-          {entry.name}
+          {displayName(entry, showExtensions)}
           {isFavorite && <StarIcon filled size={11} className="entry-fav-star" />}
         </span>
       )}
+      {entry.note && <span className="entry-note" title={entry.note}>{entry.note}</span>}
       <span className="entry-type">{fileTypeLabel(entry)}</span>
       <span className="entry-size">{entry.kind === 'file' ? formatBytesShort(entry.size) : '—'}</span>
       <span className="entry-date">{formatDate(entry.modified)}</span>
+      {col('created') && <span className="entry-date">{entry.created && entry.created > 0 ? formatDate(entry.created) : '—'}</span>}
+      {col('accessed') && <span className="entry-date">{entry.accessed && entry.accessed > 0 ? formatDate(entry.accessed) : '—'}</span>}
+      {col('extension') && (
+        <span className="entry-ext">{entry.kind === 'directory' ? '—' : fileExtensionOf(entry.name)}</span>
+      )}
+      {col('path') && <span className="entry-path" title={entry.path}>{entry.path}</span>}
       {entry.kind === 'directory' && (
         <button
           className="mini-btn"

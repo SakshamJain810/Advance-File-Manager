@@ -2,6 +2,8 @@ import { filesystemService } from '../services/filesystemService';
 import { useAgentStore } from '../store/agentStore';
 import { useExplorerStore } from '../store/explorerStore';
 import { useDrivesStore } from '../store/drivesStore';
+import { useAgentMemoryStore } from '../store/agentMemoryStore';
+import { useSearchResultsStore } from '../store/searchResultsStore';
 import { searchResultsController } from './searchResultsController';
 import type {
   AgentContext,
@@ -19,6 +21,12 @@ import type {
 // re-presenting the same collection on every state push).
 let presentedMidRequestId: string | null = null;
 
+/** Scope label of the most recent request, used for follow-up memory. */
+function lastScopeLabel(): string | null {
+  const collection = useSearchResultsStore.getState().collection;
+  return collection?.scope ?? null;
+}
+
 export const agentController = {
   /** Subscribe to the agent event stream + state snapshots from main. */
   initialize(): void {
@@ -29,6 +37,7 @@ export const agentController = {
       useAgentStore.getState().applyState(state);
       this.presentBlockedResults(state);
     });
+    useAgentMemoryStore.getState().load();
     void this.refreshState();
   },
 
@@ -86,6 +95,12 @@ export const agentController = {
   async submit(text: string): Promise<void> {
     const trimmed = text.trim();
     if (!trimmed) return;
+    // "Cancel." / "Stop." — cancels the pending plan / running request without
+    // submitting a new search. No filesystem change is ever made by cancel.
+    if (/^(cancel|stop|abort|never mind|nevermind)[.!]?\s*$/i.test(trimmed)) {
+      await this.cancel();
+      return;
+    }
     const store = useAgentStore.getState();
     if (store.busy) {
       store.setSubmitError('An agent request is already in progress.');
@@ -93,13 +108,36 @@ export const agentController = {
     }
     store.setBusy(true);
     store.setSubmitError(null);
+    // Result-set context: capture the previous request's real result entries
+    // BEFORE the workspace is cleared, so follow-ups ("Move those to
+    // D:\\Archive", "Open the largest one") act on them without rescanning.
+    // References only — never copies or moves.
+    const context = this.buildContext();
+    const results = useSearchResultsStore.getState().collection;
+    if (results && results.entries.length > 0) {
+      context.previousResults = results.entries.map((e) => ({
+        path: e.path,
+        name: e.name,
+        kind: e.kind,
+        size: e.size,
+        modified: e.modified
+      }));
+    }
     // Hide any previous results workspace while a new request runs so stale
     // results are never shown as if they were the answer to the new request.
     searchResultsController.clear();
+    // Follow-up memory: let the main-process planner inherit criteria from the
+    // previous request ("Only on D drive", "Only above 500 MB").
+    const memory = useAgentMemoryStore.getState();
+    const previous = memory.recentRequests[0];
+    if (previous) {
+      context.previousRequestText = previous.text;
+      if (previous.scopeLabel) context.previousScopeLabel = previous.scopeLabel;
+    }
     const request: AgentRequest = {
       id: `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
       text: trimmed,
-      context: this.buildContext()
+      context
     };
     try {
       const res = await filesystemService.agentRequest(request);
@@ -110,6 +148,8 @@ export const agentController = {
       } else {
         // Surface real results as a virtual workspace (references only).
         searchResultsController.present(res.data, request);
+        // Remember this request for follow-ups (never file contents).
+        useAgentMemoryStore.getState().recordRequest(trimmed, lastScopeLabel());
       }
     } catch (err) {
       store.setSubmitError(err instanceof Error ? err.message : 'Agent request failed.');
@@ -124,6 +164,11 @@ export const agentController = {
     const res = await filesystemService.agentConfirm(pending.id, approved);
     if (!res.ok) {
       useAgentStore.getState().setSubmitError(res.error ?? 'Could not submit confirmation.');
+    } else if (approved) {
+      // Remember approved workflow labels (local, safe, never file contents).
+      for (const s of pending.steps) {
+        useAgentMemoryStore.getState().recordApprovedWorkflow(s.label);
+      }
     }
   },
 

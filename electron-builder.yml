@@ -1,0 +1,56 @@
+# AFM-X Windows packaging (electron-builder)
+#
+# The production build (npm run build) emits:
+#   dist/main/main/main.js     — Electron main entry (package.json "main")
+#   dist/main/preload/preload.js — sandboxed preload bundle
+#   dist/renderer/…            — Vite renderer build
+# The packaged app runs ONLY from these dist artifacts — no dev server, no
+# source paths. Output goes to release/ (dist/ is the build output dir and is
+# already used by vite/tsc, so electron-builder must not write there).
+
+appId: com.afmx.app
+productName: AFM-X
+copyright: Copyright © 2026 AFM-X
+
+directories:
+  output: release
+  buildResources: build
+
+# Bundle only the compiled app + manifest. All runtime code (main, preload,
+# renderer) lives under dist/; the vite bundle is self-contained and the main
+# process uses only Node builtins + electron, so no source files are needed.
+files:
+  - dist/**
+  - package.json
+  # tsc emits .js.map next to every compiled main-process module; they are dev
+  # artifacts (full original source) that must not ship in a production build.
+  - "!**/*.map"
+
+asar: true
+
+# No native modules — skip the postinstall rebuild to keep packaging fast.
+npmRebuild: false
+
+win:
+  # App icon — multi-resolution build/icon.ico (16/24/32/48/64/128/256 px,
+  # 32bpp) generated from the official "File manager" artwork. electron-builder
+  # embeds it into AFM-X.exe; the installer and shortcuts inherit it from there.
+  icon: build/icon.ico
+  target:
+    - nsis
+    - portable
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: AFM-X
+
+portable:
+  artifactName: ${productName}-${version}-portable.${ext}
+
+# App icon assets: build/icon.ico (packaging) and build/icon.png (dev
+# BrowserWindow icon). Both are derived from the official source artwork;
+# regenerate both with scripts/../release source if the artwork ever changes.
