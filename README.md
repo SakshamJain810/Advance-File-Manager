@@ -2,7 +2,7 @@
 
 A desktop file manager built with **Electron**, **React**, and **TypeScript**. AFM-X combines a fast, tabbed file explorer with an on-device AI agent that understands natural-language requests about your files — no cloud, no API keys required (optional remote AI providers are supported).
 
-> **Status:** active development (v0.1.0). Explorer, search, analytics, the AI agent, and the full workspace feature set described below are in place.
+> **Status:** active development (v0.1.0). Explorer, search, analytics, the AI agent, and the full workspace feature set described below are in place
 
 ## ✨ Features
 
